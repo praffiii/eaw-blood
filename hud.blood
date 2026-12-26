@@ -152,6 +152,68 @@ pub fn HudFrame.text(mut h: HudFrame, x: f32, y: f32, size: f32, align: u32, r: 
     h.texts.push(HudText { x, y, size, align, r, g, b, a, text_offset: offset, text_len: raw.len().to_u32() })
 }
 
+pub fn HudFrame.map_pill(
+    mut h: HudFrame,
+    cx: f32, y: f32, w: f32, hgt: f32,
+    r: f32, g: f32, b: f32, a: f32,
+    br: f32, bg: f32, bb: f32, ba: f32,
+) {
+    h.rects.push(HudRect { x: cx - w * 0.5, y, w, h: hgt, r, g, b, a, br, bg, bb, ba, style: 9 })
+}
+
+pub fn HudFrame.button_styled(
+    mut h: HudFrame,
+    x: f32, y: f32, w: f32, hgt: f32,
+    label: str,
+    action: UiAction,
+    active: bool,
+    disabled: bool,
+    danger: bool,
+    mouse_x: f32, mouse_y: f32,
+) {
+    let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
+    let state: u32 = if disabled { 4 } else if active { 2 } else if danger { 3 } else if hover { 1 } else { 0 }
+    let (r, g, b, a): (f32, f32, f32, f32) = if disabled {
+        (0.022, 0.030, 0.045, 0.48)
+    } else if active {
+        (0.18, 0.14, 0.05, 0.88)
+    } else if danger {
+        (0.16, 0.04, 0.04, 0.84)
+    } else if hover {
+        (0.07, 0.12, 0.20, 0.88)
+    } else {
+        (0.030, 0.046, 0.076, 0.82)
+    }
+    let (br, bg, bb, ba): (f32, f32, f32, f32) = if disabled {
+        (0.50, 0.58, 0.68, 0.12)
+    } else if active {
+        (0.98, 0.80, 0.28, 0.94)
+    } else if danger {
+        (0.98, 0.34, 0.26, 0.84)
+    } else if hover {
+        (0.45, 0.84, 1.0, 0.85)
+    } else {
+        (0.45, 0.68, 0.90, 0.26)
+    }
+    h.rects.push(HudRect { x, y, w, h: hgt, r, g, b, a, br, bg, bb, ba, style: 7, pad0: state })
+    let (tr, tg, tb): (f32, f32, f32) = if disabled {
+        (0.40, 0.44, 0.50)
+    } else if active {
+        (1.0, 0.94, 0.66)
+    } else if danger {
+        (1.0, 0.72, 0.66)
+    } else if hover {
+        (0.96, 0.99, 1.0)
+    } else {
+        (0.88, 0.93, 0.98)
+    }
+    let tsz: f32 = if hgt < 26.0 { 10.5 } else if w < 66.0 { 11.5 } else { 12.8 }
+    h.text(x + w * 0.5, y + hgt * 0.5 - tsz * 0.54, tsz, 1, tr, tg, tb, 1.0, label)
+    if !disabled {
+        h.buttons.push(UiButton { x, y, w, h: hgt, action })
+    }
+}
+
 pub fn HudFrame.button(
     mut h: HudFrame,
     x: f32, y: f32, w: f32, hgt: f32,
@@ -161,35 +223,7 @@ pub fn HudFrame.button(
     disabled: bool,
     mouse_x: f32, mouse_y: f32,
 ) {
-    let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
-    let (r, g, b, a): (f32, f32, f32, f32) = if disabled {
-        (0.03, 0.04, 0.06, 0.45)
-    } else if active {
-        (0.95, 0.78, 0.28, 0.18)
-    } else if hover {
-        (0.95, 0.97, 1.0, 0.12)
-    } else {
-        (0.03, 0.04, 0.06, 0.76)
-    }
-    let (br, bg, bb, ba): (f32, f32, f32, f32) = if disabled {
-        (1.0, 1.0, 1.0, 0.08)
-    } else if active {
-        (0.96, 0.79, 0.28, 0.92)
-    } else if hover {
-        (1.0, 1.0, 1.0, 0.55)
-    } else {
-        (1.0, 1.0, 1.0, 0.16)
-    }
-    h.panel(x, y, w, hgt, r, g, b, a, br, bg, bb, ba)
-    if active && !disabled {
-        h.rect(x, y + 5.0, 3.0, hgt - 10.0, 0.98, 0.80, 0.26, 1.0)
-    }
-    let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.40, 0.42, 0.46) } else if active { (1.0, 0.92, 0.62) } else { (0.94, 0.96, 0.99) }
-    let tsz: f32 = if hgt < 26.0 { 10.5 } else if w < 66.0 { 11.5 } else { 13.0 }
-    h.text(x + w * 0.5, y + hgt * 0.5 - tsz * 0.52, tsz, 1, tr, tg, tb, 1.0, label)
-    if !disabled {
-        h.buttons.push(UiButton { x, y, w, h: hgt, action })
-    }
+    h.button_styled(x, y, w, hgt, label, action, active, disabled, false, mouse_x, mouse_y)
 }
 
 pub fn HudFrame.faction_button(
@@ -201,13 +235,13 @@ pub fn HudFrame.faction_button(
     mouse_x: f32, mouse_y: f32,
 ) {
     let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
-    let (r, g, b, a): (f32, f32, f32, f32) = if active { (0.95, 0.78, 0.28, 0.16) } else if hover { (1.0, 1.0, 1.0, 0.10) } else { (0.03, 0.04, 0.06, 0.74) }
-    let (br, bg, bb, ba): (f32, f32, f32, f32) = if active { (0.98, 0.80, 0.28, 0.92) } else if hover { (1.0, 1.0, 1.0, 0.52) } else { (1.0, 1.0, 1.0, 0.16) }
-    h.panel(x, y, w, hgt, r, g, b, a, br, bg, bb, ba)
-    if active { h.rect(x, y + 6.0, 3.0, hgt - 12.0, 0.98, 0.80, 0.26, 1.0) }
-    let (er, eg, eb): (f32, f32, f32) = if active { (0.98, 0.82, 0.30) } else { (0.76, 0.82, 0.90) }
-    h.faction_emblem(x + 12.0, y + (hgt - 24.0) * 0.5, 24.0, f, er, eg, eb, 0.95)
-    h.text(x + 44.0, y + hgt * 0.5 - 7.0, 13.5, 0, if active { 1.0 } else { 0.92 }, if active { 0.93 } else { 0.95 }, if active { 0.65 } else { 0.98 }, 1.0, label)
+    let state: u32 = if active { 2 } else if hover { 1 } else { 0 }
+    let (r, g, b, a): (f32, f32, f32, f32) = if active { (0.18, 0.14, 0.05, 0.88) } else if hover { (0.07, 0.12, 0.20, 0.88) } else { (0.030, 0.046, 0.076, 0.82) }
+    let (br, bg, bb, ba): (f32, f32, f32, f32) = if active { (0.98, 0.80, 0.28, 0.94) } else if hover { (0.45, 0.84, 1.0, 0.82) } else { (0.45, 0.68, 0.90, 0.26) }
+    h.rects.push(HudRect { x, y, w, h: hgt, r, g, b, a, br, bg, bb, ba, style: 7, pad0: state })
+    let (er, eg, eb): (f32, f32, f32) = if active { (0.98, 0.84, 0.34) } else { (0.74, 0.84, 0.96) }
+    h.faction_emblem(x + 12.0, y + (hgt - 24.0) * 0.5, 24.0, f, er, eg, eb, 0.96)
+    h.text(x + 44.0, y + hgt * 0.5 - 7.0, 13.2, 0, if active { 1.0 } else { 0.90 }, if active { 0.94 } else { 0.94 }, if active { 0.68 } else { 0.98 }, 1.0, label)
     h.buttons.push(UiButton { x, y, w, h: hgt, action: .PickFaction(f) })
 }
 
@@ -223,35 +257,33 @@ pub fn HudFrame.ship_card(
     mouse_x: f32, mouse_y: f32,
 ) {
     let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
+    let state: u32 = if disabled { 4 } else if active || gold_frame { 2 } else if hover { 1 } else { 0 }
     let (r, g, b, a): (f32, f32, f32, f32) = if disabled {
-        (0.025, 0.032, 0.050, 0.52)
+        (0.020, 0.028, 0.044, 0.54)
     } else if active {
-        (0.96, 0.78, 0.26, 0.22)
+        (0.20, 0.15, 0.05, 0.88)
     } else if gold_frame {
-        (0.14, 0.11, 0.04, 0.82)
+        (0.13, 0.10, 0.04, 0.86)
     } else if hover {
-        (0.92, 0.96, 1.0, 0.14)
+        (0.07, 0.13, 0.22, 0.90)
     } else {
-        (0.03, 0.045, 0.072, 0.80)
+        (0.028, 0.044, 0.074, 0.84)
     }
     let (br, bg, bb, ba): (f32, f32, f32, f32) = if disabled {
-        (1.0, 1.0, 1.0, 0.08)
+        (0.45, 0.52, 0.62, 0.12)
     } else if active || gold_frame {
-        (0.98, 0.82, 0.30, 0.95)
+        (0.98, 0.82, 0.30, 0.96)
     } else if hover {
-        (1.0, 1.0, 1.0, 0.60)
+        (0.45, 0.84, 1.0, 0.88)
     } else {
-        (1.0, 1.0, 1.0, 0.18)
+        (0.42, 0.66, 0.88, 0.28)
     }
-    h.panel(x, y, w, hgt, r, g, b, a, br, bg, bb, ba)
-    if (active || gold_frame) && !disabled {
-        h.rect(x, y, w, 2.5, 0.98, 0.82, 0.28, 1.0)
-    }
-    let ps = std.f32.min(w - 10.0, hgt - 28.0)
-    h.ship_portrait(x + (w - ps) * 0.5, y + 3.0, ps, ps, kind, if disabled { 0.42 } else { 1.0 }, if disabled { 0.55 } else { 1.0 })
-    let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.44, 0.47, 0.52) } else if active || gold_frame { (1.0, 0.92, 0.62) } else { (0.94, 0.96, 1.0) }
-    h.text(x + w * 0.5, y + hgt - 23.5, 10.0, 1, tr, tg, tb, 1.0, kind.short_name())
-    h.text(x + w * 0.5, y + hgt - 12.0, 9.5, 1, if disabled { 0.45 } else { 0.96 }, if disabled { 0.45 } else { 0.80 }, if disabled { 0.48 } else { 0.30 }, 0.95, sub_label)
+    h.rects.push(HudRect { x, y, w, h: hgt, r, g, b, a, br, bg, bb, ba, style: 7, pad0: state })
+    let ps = std.f32.min(w - 8.0, hgt - 28.0)
+    h.ship_portrait(x + (w - ps) * 0.5, y + 3.0, ps, ps, kind, if disabled { 0.44 } else { 1.0 }, if disabled { 0.58 } else { 1.0 })
+    let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.44, 0.48, 0.54) } else if active || gold_frame { (1.0, 0.94, 0.66) } else { (0.94, 0.97, 1.0) }
+    h.text(x + w * 0.5, y + hgt - 24.0, 10.0, 1, tr, tg, tb, 1.0, kind.short_name())
+    h.text(x + w * 0.5, y + hgt - 12.5, 9.5, 1, if disabled { 0.46 } else { 0.98 }, if disabled { 0.48 } else { 0.82 }, if disabled { 0.52 } else { 0.32 }, 0.96, sub_label)
     if !disabled {
         h.buttons.push(UiButton { x, y, w, h: hgt, action })
     }
@@ -266,7 +298,12 @@ pub fn HudFrame.cta_button(
 ) {
     let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
     let boost: f32 = if hover { 1.08 } else { 1.0 }
-    h.panel(x, y, w, hgt, std.f32.min(1.0, 0.92 * boost), std.f32.min(1.0, 0.74 * boost), 0.24, 0.96, 1.0, 0.90, 0.55, 0.95)
+    h.rects.push(HudRect {
+        x, y, w, h: hgt
+        r: std.f32.min(1.0, 0.92 * boost), g: std.f32.min(1.0, 0.72 * boost), b: 0.22, a: 0.98
+        br: 1.0, bg: 0.92, bb: 0.58, ba: 0.96
+        style: 8
+    })
     h.text(x + w * 0.5, y + hgt * 0.5 - 7.5, 14.5, 1, 0.04, 0.05, 0.08, 1.0, label)
     h.buttons.push(UiButton { x, y, w, h: hgt, action })
 }
@@ -460,7 +497,7 @@ pub fn build_battle_hud(
     let spd_lbl = if b.sim_speed > 1.5 { "2X" } else { "1X" }
     h.button(sw - 498.0, 10.0, 48.0, 34.0, spd_lbl, .ToggleSpeed, b.sim_speed > 1.5, false, mx, my)
     h.button(sw - 444.0, 10.0, 56.0, 34.0, if b.fog_enabled { "FOG" } else { "SCAN" }, .ToggleFog, b.fog_enabled, false, mx, my)
-    h.button(sw - 382.0, 10.0, 74.0, 34.0, if b.retreating { "JUMPING" } else { "RETREAT" }, .RetreatBattle, b.retreating, false, mx, my)
+    h.button_styled(sw - 382.0, 10.0, 74.0, 34.0, if b.retreating { "JUMPING" } else { "RETREAT" }, .RetreatBattle, b.retreating, false, true, mx, my)
     h.button(sw - 302.0, 10.0, 68.0, 34.0, if b.paused { "PLAY" } else { "PAUSE" }, .TogglePause, b.paused, false, mx, my)
     h.button(sw - 228.0, 10.0, 74.0, 34.0, "CINEMA", .ToggleCinematic, cam.cinematic, false, mx, my)
     h.button(sw - 148.0, 10.0, 64.0, 34.0, if muted { "MUTE" } else { "SFX" }, .ToggleMute, muted, false, mx, my)
@@ -728,22 +765,37 @@ pub fn build_galactic_hud(
             if p.owner != .Neutral {
                 h.faction_emblem(px + ring_d * 0.38, py - ring_d * 0.50, 16.0, p.owner, br, bg, bb, 0.94)
             }
-            h.text(px, py + ring_d * 0.5 + 4.0, 11.5, 1, 0.95, 0.97, 1.0, 1.0, p.name)
+            // Frosted dark floating nameplate pill so planet labels stay 100% razor-readable over the glowing 3D galaxy core!
+            let name_w = std.f32.max(66.0, p.name.len().to_f64().to_f32() * 8.2 + 18.0)
+            let name_y = py + ring_d * 0.5 + 2.0
+            h.map_pill(px, name_y, name_w, 19.0, 0.015, 0.024, 0.042, 0.84, if sel { 0.98 } else { br }, if sel { 0.82 } else { bg }, if sel { 0.28 } else { bb }, if sel { 0.85 } else { 0.42 })
+            h.text(px, name_y + 3.0, 11.0, 1, 0.96, 0.98, 1.0, 1.0, p.name)
             let a_n = p.fleet_a.len()
             let b_n = p.fleet_b.len()
-            if a_n > 0 { h.text(px - 18.0, py - ring_d * 0.5 - 15.0, 10.5, 1, 0.48, 0.86, 1.0, 0.95, "${g.side_a.short_tag()} $a_n") }
-            if b_n > 0 { h.text(px + 18.0, py - ring_d * 0.5 - 15.0, 10.5, 1, 0.98, 0.42, 0.32, 0.95, "${g.side_b.short_tag()} $b_n") }
+            if a_n > 0 {
+                let fx = if b_n > 0 { px - 24.0 } else { px }
+                let fy = py - ring_d * 0.5 - 20.0
+                h.map_pill(fx, fy, 44.0, 16.0, 0.015, 0.036, 0.068, 0.86, 0.42, 0.82, 1.0, 0.65)
+                h.text(fx, fy + 2.0, 10.0, 1, 0.58, 0.90, 1.0, 1.0, "${g.side_a.short_tag()} $a_n")
+            }
+            if b_n > 0 {
+                let fx = if a_n > 0 { px + 24.0 } else { px }
+                let fy = py - ring_d * 0.5 - 20.0
+                h.map_pill(fx, fy, 44.0, 16.0, 0.068, 0.018, 0.020, 0.86, 0.98, 0.36, 0.28, 0.65)
+                h.text(fx, fy + 2.0, 10.0, 1, 1.0, 0.56, 0.48, 1.0, "${g.side_b.short_tag()} $b_n")
+            }
             h.buttons.push(UiButton { x: px - 36.0, y: py - 36.0, w: 72.0, h: 72.0, action: .GalacticSelectPlanet(i) })
 
             let sp = g.planets[g.selected_planet]
             let fleet_len = if g.player_faction == g.side_a { sp.fleet_a.len() } else { sp.fleet_b.len() }
             if conn && fleet_len > 0 && g.pending_battle_planet.is_none() {
-                let lbl = if p.owner == g.player_faction { "ALL" } else { "INVADE" }
+                let hostile = p.owner != g.player_faction
+                let lbl = if hostile { "INVADE" } else { "ALL" }
                 if fleet_len >= 2 {
-                    h.button(px - 58.0, py + ring_d * 0.5 + 20.0, 56.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
-                    h.button(px + 2.0, py + ring_d * 0.5 + 20.0, 56.0, 22.0, "HALF", .GalacticLaunchHalfTo(i), false, false, mx, my)
+                    h.button_styled(px - 58.0, name_y + 22.0, 56.0, 22.0, lbl, .GalacticLaunchTo(i), hostile, false, hostile, mx, my)
+                    h.button(px + 2.0, name_y + 22.0, 56.0, 22.0, "HALF", .GalacticLaunchHalfTo(i), false, false, mx, my)
                 } else {
-                    h.button(px - 34.0, py + ring_d * 0.5 + 20.0, 68.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+                    h.button_styled(px - 34.0, name_y + 22.0, 68.0, 22.0, lbl, .GalacticLaunchTo(i), hostile, false, hostile, mx, my)
                 }
             }
         }
