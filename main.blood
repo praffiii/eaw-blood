@@ -612,32 +612,41 @@ priv fn pack_battle_scene(
 
     for p in b.projectiles {
         let tail = p.pos.sub(p.dir.scale(p.length))
-        let (r, g, bl): (f32, f32, f32) = match p.weapon {
-            .EmpireLaser | .EmpireTurbolaser => (0.14, 1.0, 0.28)
-            .RebelLaser | .RebelTurbolaser => (1.0, 0.16, 0.12)
-            .RepublicLaser | .RepublicTurbolaser => (0.20, 0.68, 1.0)
-            .IonBolt => (0.34, 0.82, 1.0)
-            .ProtonTorpedo => (1.0, 0.66, 0.16)
+        // Hyper-saturated ILM Star Wars weapon palette + per-weapon shader style in `pad0`!
+        let (r, g, bl, style): (f32, f32, f32, f32) = match p.weapon {
+            .EmpireLaser => (0.04, 1.0, 0.14, 1.0)
+            .EmpireTurbolaser => (0.04, 1.0, 0.16, 2.0)
+            .RebelLaser => (1.0, 0.06, 0.04, 1.0)
+            .RebelTurbolaser => (1.0, 0.07, 0.05, 2.0)
+            .RepublicLaser => (0.08, 0.52, 1.0, 1.0)
+            .RepublicTurbolaser => (0.08, 0.54, 1.0, 2.0)
+            .IonBolt => (0.14, 0.68, 1.0, 3.0)
+            .ProtonTorpedo => (1.0, 0.58, 0.12, 4.0)
         }
         beams.push(BeamInstance {
             ax: tail.x, ay: tail.y, az: tail.z, width: p.width
-            bx: p.pos.x, by: p.pos.y, bz: p.pos.z
+            bx: p.pos.x, by: p.pos.y, bz: p.pos.z, pad0: style
             r, g, b: bl, alpha: 1.0
         })
     }
 
     for pt in b.particles {
-        let life_t = clamp_f32(1.0 - pt.age / std.f32.max(0.01, pt.life), 0.0, 1.0)
-        let sz = if pt.size < 0.0 {
+        let is_flash = pt.life < 0.0
+        let total_life = std.f32.max(0.01, abs_f32(pt.life))
+        let life_t = clamp_f32(1.0 - pt.age / total_life, 0.0, 1.0)
+        let sz = if is_flash {
+            pt.size * (0.55 + life_t * 0.65)
+        } else if pt.size < 0.0 {
             pt.size * (0.20 + (1.0 - life_t) * 1.15)
         } else {
             pt.size * (0.65 + (1.0 - life_t) * 0.95)
         }
+        let alpha_val = if is_flash { 2.0 + life_t } else { life_t * life_t }
         particles.push(ParticleInstance {
             px: pt.pos.x, py: pt.pos.y, pz: pt.pos.z
             size: sz
             r: pt.r, g: pt.g, b: pt.b
-            alpha: life_t * life_t
+            alpha: alpha_val
         })
     }
 }

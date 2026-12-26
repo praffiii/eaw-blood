@@ -779,6 +779,28 @@ priv fn spawn_explosion(mut b: BattleState, pos: Vec3, big: bool) {
     }
 }
 
+priv fn weapon_flash_rgb(weapon: WeaponKind) -> (f32, f32, f32) {
+    match weapon {
+        .EmpireLaser | .EmpireTurbolaser => (0.06, 1.0, 0.18)
+        .RebelLaser | .RebelTurbolaser => (1.0, 0.08, 0.05)
+        .RepublicLaser | .RepublicTurbolaser => (0.10, 0.56, 1.0)
+        .IonBolt => (0.16, 0.72, 1.0)
+        .ProtonTorpedo => (1.0, 0.62, 0.12)
+    }
+}
+
+priv fn spawn_muzzle_flash(mut b: BattleState, pos: Vec3, weapon: WeaponKind, big: bool) {
+    let (fr, fg, fb) = weapon_flash_rgb(weapon)
+    // `life < 0.0` signals a crisp 4-point Star Wars cannon muzzle flare in `pack_battle_scene`!
+    b.particles.push(Particle {
+        pos, vel: Vec3.zero()
+        r: fr, g: fg, b: fb
+        size: if big { 4.2 } else { 2.1 }
+        age: 0.0
+        life: if big { -0.10 } else { -0.075 }
+    })
+}
+
 priv fn fire_projectile(
     mut b: BattleState,
     owner_id: u32,
@@ -790,19 +812,22 @@ priv fn fire_projectile(
     weapon: WeaponKind,
     damage: f32,
 ) {
-    let jitter = Vec3.new(b.rng.range(-1.6, 1.6), b.rng.range(-1.0, 1.0), b.rng.range(-1.6, 1.6))
+    let jitter = Vec3.new(b.rng.range(-1.4, 1.4), b.rng.range(-0.9, 0.9), b.rng.range(-1.4, 1.4))
     let dir = target_pos.add(jitter).sub(origin).norm()
+    // Blistering authentic Star Wars plasma velocity & razor-sleek proportions!
     let (speed, length, width, ttl, bypass): (f32, f32, f32, f32, bool) = match weapon {
-        .EmpireLaser | .RebelLaser | .RepublicLaser => (185.0, 8.0, 0.26, 1.1, false)
-        .EmpireTurbolaser | .RebelTurbolaser | .RepublicTurbolaser => (155.0, 13.5, 0.46, 1.6, false)
-        .IonBolt => (140.0, 11.5, 0.52, 1.7, false)
-        .ProtonTorpedo => (86.0, 5.5, 0.62, 2.6, true)
+        .EmpireLaser | .RebelLaser | .RepublicLaser => (285.0, 10.5, 0.22, 0.85, false)
+        .EmpireTurbolaser | .RebelTurbolaser | .RepublicTurbolaser => (240.0, 16.5, 0.36, 1.20, false)
+        .IonBolt => (215.0, 14.0, 0.44, 1.30, false)
+        .ProtonTorpedo => (115.0, 7.2, 0.52, 2.30, true)
     }
     b.projectiles.push(Projectile {
         pos: origin, vel: dir.scale(speed), dir
         owner_id, target_id, target_hp_idx, faction, weapon, damage, ttl, length, width
         bypass_shield: bypass
     })
+    let big_flash = weapon is .EmpireTurbolaser | .RebelTurbolaser | .RepublicTurbolaser | .IonBolt
+    spawn_muzzle_flash(mut b, origin, weapon, big_flash)
     match weapon {
         .EmpireLaser => b.sound_events.push(.EmpireLaser)
         .RebelLaser | .RepublicLaser => b.sound_events.push(.RebelLaser)
@@ -810,6 +835,35 @@ priv fn fire_projectile(
         .IonBolt => b.sound_events.push(.IonBolt)
         .ProtonTorpedo => b.sound_events.push(.Torpedo)
     }
+}
+
+/// Fires authentic twin-linked parallel Star Wars laser / turbolaser salvos from dual barrels!
+priv fn fire_salvo(
+    mut b: BattleState,
+    owner_id: u32,
+    faction: Faction,
+    origin: Vec3,
+    yaw: f32,
+    barrel_sep: f32,
+    twin: bool,
+    target_id: u32,
+    target_pos: Vec3,
+    target_hp_idx: i32,
+    weapon: WeaponKind,
+    damage: f32,
+) {
+    if !twin || weapon == .ProtonTorpedo {
+        fire_projectile(mut b, owner_id, faction, origin, target_id, target_pos, target_hp_idx, weapon, damage)
+        return
+    }
+    let rt = right_xz(yaw).scale(barrel_sep)
+    let half_dmg = damage * 0.52
+    let p_l = origin.sub(rt)
+    let p_r = origin.add(rt)
+    // Stagger second barrel slightly behind for authentic twin-linked Star Wars cadence!
+    let dir_fwd = target_pos.sub(origin).norm()
+    fire_projectile(mut b, owner_id, faction, p_l, target_id, target_pos.sub(rt.scale(0.5)), target_hp_idx, weapon, half_dmg)
+    fire_projectile(mut b, owner_id, faction, p_r.sub(dir_fwd.scale(2.8)), target_id, target_pos.add(rt.scale(0.5)), target_hp_idx, weapon, half_dmg)
 }
 
 priv fn apply_damage(mut b: BattleState, idx: u64, dmg: f32, weapon: WeaponKind, hp_idx: i32) {
@@ -1230,7 +1284,10 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                     if b.ships[i].fire_cooldown <= 0.0 {
                         b.ships[i].fire_cooldown = sp.fire_cooldown * cd_scale * b.rng.range(0.85, 1.15)
                         let origin = b.ships[i].pos.add(forward_xz(b.ships[i].yaw).scale(b.ships[i].radius * 0.8))
-                        fire_projectile(mut b, b.ships[i].id, b.ships[i].faction, origin, tid, aim_pos, hp_target_i32, tower_weapon, eff_dmg)
+                        // Twin-linked chin/wingtip laser salvos on starfighters & corvettes!
+                        let bsep: f32 = if b.ships[i].kind is .XWing | .Arc170 | .V19Torrent { 1.45 } else if b.ships[i].kind.is_fighter() { 0.85 } else { 1.8 }
+                        let use_twin = !(b.ships[i].kind.is_bomber())
+                        fire_salvo(mut b, b.ships[i].id, b.ships[i].faction, origin, b.ships[i].yaw, bsep, use_twin, tid, aim_pos, hp_target_i32, tower_weapon, eff_dmg)
                         if (b.ships[i].kind is .TieFighter | .VultureDroid) && (b.rng.next_u64() % 7 == 0) {
                             b.sound_events.push(.TieScreech)
                         }
@@ -1246,7 +1303,8 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                             let cd = (if hk == .IonCannon { sp.fire_cooldown * 1.4 } else { sp.fire_cooldown }) * cd_scale
                             b.ships[i].hardpoints[h].cooldown = cd * b.rng.range(0.85, 1.2)
                             let origin = b.ships[i].hardpoint_world_pos(h)
-                            fire_projectile(mut b, b.ships[i].id, b.ships[i].faction, origin, tid, aim_pos, hp_target_i32, w, eff_dmg)
+                            // Twin-barrel heavy turbolaser battery salvo!
+                            fire_salvo(mut b, b.ships[i].id, b.ships[i].faction, origin, b.ships[i].yaw, 1.55, hk == .Turbolaser, tid, aim_pos, hp_target_i32, w, eff_dmg)
                         }
                     }
                 }
@@ -1289,18 +1347,17 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             let r = b.ships[j].radius + 1.8
             if np.pos.dist_sq(b.ships[j].pos) <= r * r {
                 apply_damage(mut b, j, np.damage, np.weapon, np.target_hp_idx)
-                let (pr, pg, pb): (f32, f32, f32) = match np.weapon {
-                    .EmpireLaser | .EmpireTurbolaser => (0.25, 1.0, 0.36)
-                    .RebelLaser | .RebelTurbolaser => (1.0, 0.24, 0.20)
-                    .RepublicLaser | .RepublicTurbolaser => (0.24, 0.68, 1.0)
-                    .IonBolt => (0.35, 0.78, 1.0)
-                    .ProtonTorpedo => (1.0, 0.70, 0.20)
-                }
+                let (pr, pg, pb) = weapon_flash_rgb(np.weapon)
+                // Crisp 4-point Star Wars impact flash + tiny razor-sharp spark flecks (no big blurry blobs!)
+                b.particles.push(Particle {
+                    pos: np.pos, vel: Vec3.zero()
+                    r: pr, g: pg, b: pb, size: 2.8, age: 0.0, life: -0.095
+                })
                 for _ in 0..4 {
                     b.particles.push(Particle {
                         pos: np.pos
-                        vel: Vec3.new(b.rng.range(-14.0, 14.0), b.rng.range(-10.0, 10.0), b.rng.range(-14.0, 14.0))
-                        r: pr, g: pg, b: pb, size: 2.0, age: 0.0, life: 0.26
+                        vel: Vec3.new(b.rng.range(-24.0, 24.0), b.rng.range(-16.0, 16.0), b.rng.range(-24.0, 24.0))
+                        r: pr, g: pg, b: pb, size: 0.72, age: 0.0, life: 0.20
                     })
                 }
                 hit = true
@@ -1315,7 +1372,7 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
     for pt in b.particles {
         let np = pt
         np.age = np.age + step_dt
-        if np.age < np.life {
+        if np.age < abs_f32(np.life) {
             np.pos = np.pos.add(np.vel.scale(step_dt))
             np.vel = np.vel.scale(clamp_f32(1.0 - step_dt * 1.4, 0.0, 1.0))
             kept_part.push(np)
