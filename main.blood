@@ -1,4 +1,4 @@
-/// Main game loop and render packet builder for eaw-blood (Star Wars: Empire at War in Blood + Metal).
+/// Main game loop and render packet builder for eaw-blood (Two-Era Star Wars: Empire at War in Blood + Metal).
 namespace eaw
 
 @derive(Copy, Eq, Show)
@@ -25,42 +25,43 @@ pub struct AppState {
     pub right_dragging: bool = false
     pub right_drag_dist: f32 = 0.0
     pub seed_counter: u64 = 1001
-    // Reusable render buffers (zero per-frame heap churn after warm-up)
     pub instances: Vec<MeshInstance>
     pub beams: Vec<BeamInstance>
     pub particles: Vec<ParticleInstance>
     pub audio_chunk: Vec<f32>
 }
 
-priv fn map_biome_id(id: MapId) -> u32 {
-    match id {
-        .Endor => 0
-        .Yavin => 1
-        .Coruscant => 2
-        .Tatooine => 3
+/// Dramatic Rogue One / Revenge of the Sith 3D hero showcase running live behind the Main Menu!
+priv fn make_showcase_battle(map_id: MapId, faction: Faction, seed: u64) -> BattleState {
+    let b = BattleState.new_skirmish(map_id, faction, seed)
+    let era = faction.era()
+    if era == .CivilWar {
+        let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(12.0, 2.0, -4.0), HALF_PI + 0.34, false, false)
+        let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(96.0, -4.0, 18.0), -HALF_PI - 0.22, false, false)
+        b.spawn_squadron(.TieFighter, .Empire, Vec3.new(42.0, 14.0, 18.0), HALF_PI + 0.20, false, false)
+        b.spawn_squadron(.XWing, .Rebels, Vec3.new(66.0, 11.0, -16.0), -HALF_PI + 0.14, false, false)
+    } else {
+        let _ = b.spawn_ship(.Venator, .Republic, Vec3.new(12.0, 2.0, -4.0), HALF_PI + 0.34, false, false)
+        let _ = b.spawn_ship(.Providence, .Separatists, Vec3.new(96.0, -4.0, 18.0), -HALF_PI - 0.22, false, false)
+        b.spawn_squadron(.Arc170, .Republic, Vec3.new(42.0, 14.0, 18.0), HALF_PI + 0.20, false, false)
+        b.spawn_squadron(.VultureDroid, .Separatists, Vec3.new(66.0, 11.0, -16.0), -HALF_PI + 0.14, false, false)
     }
-}
-
-priv fn make_showcase_battle(map_id: MapId, seed: u64) -> BattleState {
-    let b = BattleState.new_skirmish(map_id, .Empire, seed)
-    // Dramatic close-range flagship broadside framed cleanly over the sunlit horizon of Endor/Coruscant!
-    let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-10.0, 5.0, -10.0), HALF_PI + 0.30, false, false)
-    let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(68.0, -3.0, 14.0), -HALF_PI - 0.22, false, false)
-    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(18.0, 13.0, 16.0), HALF_PI + 0.14, false, false)
-    b.spawn_squadron(.XWing, .Rebels, Vec3.new(44.0, 11.0, -14.0), -HALF_PI, false, false)
     b
 }
 
 priv fn AppState.new() -> AppState {
     let cam = Camera.default_battle()
     cam.cinematic = true
-    cam.distance = 135.0
-    cam.target = Vec3.zero()
+    cam.cinematic_angle = -0.54
+    cam.yaw = -0.54
+    cam.pitch = 0.28
+    cam.distance = 122.0
+    cam.target = Vec3.new(-2.0, 2.0, 0.0)
     AppState {
         mode: .MainMenu
         chosen_faction: .Empire
         chosen_map: .Endor
-        battle: make_showcase_battle(.Endor, 777)
+        battle: make_showcase_battle(.Endor, .Empire, 777)
         ai: SkirmishAi.new(.Rebels)
         galactic: GalacticState.new(.Empire, 888)
         camera: cam
@@ -78,8 +79,8 @@ priv fn AppState.start_skirmish(mut app: AppState) {
     app.battle = BattleState.new_skirmish(app.chosen_map, app.chosen_faction, app.seed_counter)
     app.ai = SkirmishAi.new(app.chosen_faction.enemy())
     app.camera = Camera.default_battle()
-    app.camera.target = if app.chosen_faction == .Empire { Vec3.new(-130.0, 0.0, 0.0) } else { Vec3.new(130.0, 0.0, 0.0) }
-    app.camera.yaw = if app.chosen_faction == .Empire { 0.0 } else { PI }
+    app.camera.target = if app.chosen_faction.is_side_a() { Vec3.new(-125.0, 0.0, 0.0) } else { Vec3.new(125.0, 0.0, 0.0) }
+    app.camera.yaw = if app.chosen_faction.is_side_a() { -0.44 } else { PI - 0.44 }
     app.mode = .SpaceBattle
     app.audio.trigger(.Hyperspace)
 }
@@ -95,37 +96,37 @@ priv fn AppState.launch_galactic_battle(mut app: AppState, planet_idx: u64) {
     if planet_idx >= app.galactic.planets.len() { return }
     app.seed_counter = app.seed_counter + 1
     let p = app.galactic.planets[planet_idx]
-    let emp_copy = Vec.new<ShipKind>()
-    for k in p.emp_fleet { emp_copy.push(k) }
-    let reb_copy = Vec.new<ShipKind>()
-    for k in p.reb_fleet { reb_copy.push(k) }
+    let fa_copy = Vec.new<ShipKind>()
+    for k in p.fleet_a { fa_copy.push(k) }
+    let fb_copy = Vec.new<ShipKind>()
+    for k in p.fleet_b { fb_copy.push(k) }
     app.battle = BattleState.new_galactic_battle(
         p.map_id,
         planet_idx,
         app.galactic.player_faction,
-        emp_copy.view_of(),
-        reb_copy.view_of(),
+        fa_copy.view_of(),
+        fb_copy.view_of(),
         p.owner,
         p.station_level,
         app.seed_counter,
     )
     app.ai = SkirmishAi.new(app.galactic.enemy_faction)
     app.camera = Camera.default_battle()
-    app.camera.target = if app.galactic.player_faction == .Empire { Vec3.new(-100.0, 0.0, 0.0) } else { Vec3.new(100.0, 0.0, 0.0) }
+    app.camera.target = if app.galactic.player_faction.is_side_a() { Vec3.new(-100.0, 0.0, 0.0) } else { Vec3.new(100.0, 0.0, 0.0) }
     app.mode = .SpaceBattle
     app.audio.trigger(.Hyperspace)
 }
 
 priv fn AppState.finish_galactic_battle(mut app: AppState) {
     let win = app.battle.winner ?? .Neutral
-    let emp_surv = Vec.new<ShipKind>()
-    let reb_surv = Vec.new<ShipKind>()
+    let a_surv = Vec.new<ShipKind>()
+    let b_surv = Vec.new<ShipKind>()
     for s in app.battle.ships {
         if !s.alive || s.is_garrison || s.kind.is_station() { continue }
-        if s.faction == .Empire { emp_surv.push(s.kind) }
-        else if s.faction == .Rebels { reb_surv.push(s.kind) }
+        if s.faction == app.battle.side_a { a_surv.push(s.kind) }
+        else if s.faction == app.battle.side_b { b_surv.push(s.kind) }
     }
-    app.galactic.apply_battle_result(app.battle.galactic_planet_idx, win, emp_surv.view_of(), reb_surv.view_of())
+    app.galactic.apply_battle_result(app.battle.galactic_planet_idx, win, a_surv.view_of(), b_surv.view_of())
     app.mode = .GalacticMap
     app.audio.trigger(.UiClick)
 }
@@ -133,23 +134,31 @@ priv fn AppState.finish_galactic_battle(mut app: AppState) {
 priv fn AppState.handle_ui_action(mut app: AppState, act: UiAction) {
     match act {
         .None => {}
+        .PickEra(e) => {
+            if app.chosen_faction.era() != e {
+                app.chosen_faction = Faction.side_a_of_era(e)
+                app.chosen_map = if e == .CloneWars { .Coruscant } else { .Endor }
+                app.battle = make_showcase_battle(app.chosen_map, app.chosen_faction, app.seed_counter + 5)
+                app.ai = SkirmishAi.new(app.chosen_faction.enemy())
+            }
+            app.audio.trigger(.UiClick)
+        }
         .PickFaction(f) => {
             app.chosen_faction = f
+            app.battle = make_showcase_battle(app.chosen_map, f, app.seed_counter + 2)
+            app.ai = SkirmishAi.new(f.enemy())
             app.audio.trigger(.UiClick)
         }
         .PickMap(m) => {
             app.chosen_map = m
-            app.battle = make_showcase_battle(m, app.seed_counter + 1)
+            app.battle = make_showcase_battle(m, app.chosen_faction, app.seed_counter + 1)
             app.audio.trigger(.UiClick)
         }
         .StartSkirmish => app.start_skirmish()
         .StartGalactic => app.start_galactic()
         .Reinforce(k) => {
-            if app.battle.pending_reinforce == .Some(k) {
-                app.battle.pending_reinforce = .None
-            } else {
-                app.battle.pending_reinforce = .Some(k)
-            }
+            if app.battle.pending_reinforce == .Some(k) { app.battle.pending_reinforce = .None }
+            else { app.battle.pending_reinforce = .Some(k) }
             app.audio.trigger(.UiClick)
         }
         .UpgradeTech => {
@@ -162,8 +171,8 @@ priv fn AppState.handle_ui_action(mut app: AppState, act: UiAction) {
         .ToggleCinematic => {
             app.camera.cinematic = !app.camera.cinematic
             if !app.camera.cinematic {
-                app.camera.pitch = 0.74
-                app.camera.distance = 200.0
+                app.camera.pitch = 0.58
+                app.camera.distance = 175.0
             }
             app.audio.trigger(.UiClick)
         }
@@ -172,10 +181,11 @@ priv fn AppState.handle_ui_action(mut app: AppState, act: UiAction) {
         }
         .BackToMenu => {
             app.mode = .MainMenu
-            app.battle = make_showcase_battle(app.chosen_map, app.seed_counter + 7)
+            app.battle = make_showcase_battle(app.chosen_map, app.chosen_faction, app.seed_counter + 7)
             app.camera.cinematic = true
-            app.camera.distance = 135.0
-            app.camera.target = Vec3.zero()
+            app.camera.cinematic_angle = -0.64
+            app.camera.distance = 104.0
+            app.camera.target = Vec3.new(10.0, 2.0, 0.0)
             app.audio.trigger(.UiClick)
         }
         .RestartBattle => app.start_skirmish()
@@ -212,36 +222,24 @@ priv fn AppState.handle_battle_input(mut app: AppState, inp: InputState, vp: Mat
         app.battle.paused = !app.battle.paused
         app.audio.trigger(.UiClick)
     }
-    if inp.key_c_pressed == 1 {
-        app.handle_ui_action(.ToggleCinematic)
-    }
-    if inp.key_m_pressed == 1 {
-        app.audio.muted = !app.audio.muted
-    }
+    if inp.key_c_pressed == 1 { app.handle_ui_action(.ToggleCinematic) }
+    if inp.key_m_pressed == 1 { app.audio.muted = !app.audio.muted }
     if inp.key_esc_pressed == 1 {
-        if app.battle.pending_reinforce.is_some() {
-            app.battle.pending_reinforce = .None
-        } else {
-            app.battle.clear_selection()
-        }
+        if app.battle.pending_reinforce.is_some() { app.battle.pending_reinforce = .None }
+        else { app.battle.clear_selection() }
     }
     if inp.key_a_all_pressed == 1 {
         app.battle.select_all_combat()
         app.audio.trigger(.UiClick)
     }
 
-    // Control groups 1..9 (Ctrl/Cmd + digit assigns, bare digit recalls)
     if inp.key_digit_pressed >= 1 && inp.key_digit_pressed <= 9 {
         let g = inp.key_digit_pressed.to_u8()
-        if inp.ctrl_down == 1 {
-            app.battle.assign_control_group(g)
-        } else {
-            app.battle.recall_control_group(g)
-        }
+        if inp.ctrl_down == 1 { app.battle.assign_control_group(g) }
+        else { app.battle.recall_control_group(g) }
         app.audio.trigger(.UiClick)
     }
 
-    // Camera pan/orbit/zoom (when not in cinematic camera)
     if !app.camera.cinematic {
         let right_in: f32 = (if inp.key_d == 1 { 1.0 } else { 0.0 }) - (if inp.key_a == 1 { 1.0 } else { 0.0 })
         let fwd_in: f32 = (if inp.key_w == 1 { 1.0 } else { 0.0 }) - (if inp.key_s == 1 { 1.0 } else { 0.0 })
@@ -249,15 +247,10 @@ priv fn AppState.handle_battle_input(mut app: AppState, inp: InputState, vp: Mat
             app.camera.pan(right_in * dt * 1.15, fwd_in * dt * 1.15, app.battle.map.map_half_size)
         }
         let orbit_in: f32 = (if inp.key_e == 1 { 1.0 } else { 0.0 }) - (if inp.key_q == 1 { 1.0 } else { 0.0 })
-        if orbit_in != 0.0 {
-            app.camera.orbit(orbit_in * dt * 1.6, 0.0)
-        }
-        if abs_f32(inp.scroll_y) > 0.001 {
-            app.camera.zoom(inp.scroll_y)
-        }
+        if orbit_in != 0.0 { app.camera.orbit(orbit_in * dt * 1.6, 0.0) }
+        if abs_f32(inp.scroll_y) > 0.001 { app.camera.zoom(inp.scroll_y) }
     }
 
-    // Left mouse press: HUD button, minimap jump, pending reinforcement drop, or start box-select
     if inp.left_pressed == 1 {
         let act = app.hud.hit_button(inp.mouse_x, inp.mouse_y)
         if act != .None {
@@ -268,8 +261,7 @@ priv fn AppState.handle_battle_input(mut app: AppState, inp: InputState, vp: Mat
             app.camera.target = app.hud.minimap_to_world(inp.mouse_x, inp.mouse_y, app.battle.map.map_half_size)
             return
         }
-        // Ignore clicks inside the bottom HUD bar
-        if inp.mouse_y > inp.screen_h - 118.0 && inp.mouse_y < inp.screen_h && !app.camera.cinematic {
+        if inp.mouse_y > inp.screen_h - 134.0 && inp.mouse_y < inp.screen_h && !app.camera.cinematic {
             return
         }
         if app.battle.pending_reinforce is .Some(rk) {
@@ -302,7 +294,6 @@ priv fn AppState.handle_battle_input(mut app: AppState, inp: InputState, vp: Mat
         }
     }
 
-    // Right mouse: short click = move / attack / target hardpoint; drag = orbit 3D camera!
     if inp.right_pressed == 1 {
         app.right_dragging = true
         app.right_drag_dist = 0.0
@@ -337,7 +328,6 @@ priv fn AppState.handle_battle_input(mut app: AppState, inp: InputState, vp: Mat
     }
 }
 
-/// Fills Metal 3D instances, laser beams, and explosion particles from `BattleState`.
 priv fn pack_battle_scene(
     b: BattleState,
     time: f32,
@@ -349,15 +339,15 @@ priv fn pack_battle_scene(
     beams.clear()
     particles.clear()
 
-    // 1. Gigantic low-orbit cinematic planet horizon + Yavin planetary ring + cratered moon
+    // 1. Dark-crescent low-orbit planetary horizon + Yavin ring + subtle cratered moon
     instances.push(MeshInstance {
         px: b.map.planet_pos.x, py: b.map.planet_pos.y, pz: b.map.planet_pos.z
         scale: b.map.planet_radius
-        yaw: time * 0.008 + 1.2, pitch: 0.20, roll: 0.0
+        yaw: time * 0.006 + 1.35, pitch: 0.22, roll: 0.0
         mesh_id: MESH_PLANET
         tint_r: b.map.planet_r, tint_g: b.map.planet_g, tint_b: b.map.planet_b
         glow: 0.0, flags: INST_FLAG_PLANET
-        pad0: map_biome_id(b.map.id)
+        pad0: b.map.id.biome_id()
     })
     if b.map.id == .Yavin {
         instances.push(MeshInstance {
@@ -372,36 +362,34 @@ priv fn pack_battle_scene(
     instances.push(MeshInstance {
         px: b.map.moon_pos.x, py: b.map.moon_pos.y, pz: b.map.moon_pos.z
         scale: b.map.moon_radius
-        yaw: -time * 0.015, pitch: 0.12, roll: 0.0
+        yaw: -time * 0.012, pitch: 0.12, roll: 0.0
         mesh_id: MESH_PLANET
-        tint_r: 0.75, tint_g: 0.76, tint_b: 0.78
+        tint_r: 0.70, tint_g: 0.72, tint_b: 0.75
         glow: 0.0, flags: INST_FLAG_PLANET
-        pad0: 4
+        pad0: 6
     })
 
-    // 2. Decorative drifting craggy asteroids
+    // 2. Flank asteroid belt rocks
     for ast in b.asteroids {
         instances.push(MeshInstance {
             px: ast.pos.x, py: ast.pos.y, pz: ast.pos.z
             scale: ast.scale
             yaw: ast.yaw, pitch: ast.yaw * 0.5, roll: 0.0
             mesh_id: MESH_ROCK
-            tint_r: 0.92, tint_g: 0.87, tint_b: 0.82
+            tint_r: 0.90, tint_g: 0.86, tint_b: 0.82
             glow: 0.0, flags: INST_FLAG_ROCK
         })
     }
 
-    // 3. Ships, stations, mining facilities, engine plasma trails, hyperspace streaks & impact shields!
+    // 3. Ships, stations, engine plasma trails, 3D holographic selection rings & rim-only shields
     for s in b.ships {
         if !s.alive { continue }
         let flags: u32 = (if s.selected { INST_FLAG_SELECTED } else { 0 })
-            | (if s.kind.is_capital() || (s.kind is .ImperialStation | .RebelStation) { INST_FLAG_CAPITAL } else { 0 })
+            | (if s.kind.is_capital() || s.kind.is_base_station() { INST_FLAG_CAPITAL } else { 0 })
         let (tr, tg, tb): (f32, f32, f32) = if s.kind == .MiningAsteroid {
-            match s.faction {
-                .Empire => (0.72, 0.86, 1.0)
-                .Rebels => (1.0, 0.72, 0.65)
-                .Neutral => (1.0, 0.96, 0.86)
-            }
+            if s.faction == b.side_a { (0.74, 0.88, 1.0) }
+            else if s.faction == b.side_b { (1.0, 0.74, 0.68) }
+            else { (0.96, 0.94, 0.88) }
         } else {
             (1.0, 1.0, 1.0)
         }
@@ -414,67 +402,56 @@ priv fn pack_battle_scene(
             glow: 0.0, flags
         })
 
-        // Sleek glowing engine plasma contrail behind moving ships
+        // Sleek 3D holographic ground selection ring under selected capital/escort ships (NO MS-Paint red spaghetti lines!)
+        if s.selected && s.faction == b.player_faction && !s.kind.is_fighter() {
+            instances.push(MeshInstance {
+                px: s.pos.x, py: s.pos.y - 3.0, pz: s.pos.z
+                scale: s.radius * 0.72
+                yaw: time * 0.25, pitch: 0.0, roll: 0.0
+                mesh_id: MESH_RING
+                tint_r: 0.96, tint_g: 0.80, tint_b: 0.28
+                glow: 1.0, flags: INST_FLAG_SEL_RING
+            })
+        }
+
+        // Sleek glowing ion/plasma engine trails behind moving ships
         if !s.kind.is_station() && s.hyperspace_timer <= 0.0 {
             let spd = s.vel.len()
             if spd > 1.5 {
                 let fwd = forward_xz(s.yaw)
                 let back_off = if s.kind.is_capital() { s.radius * 0.96 } else { s.radius * 0.72 }
-                let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.24 } else { 0.55 }), 2.2, 14.0)
+                let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.18 } else { 0.45 }), 1.8, 11.0)
                 let start_p = s.pos.sub(fwd.scale(back_off))
                 let end_p = start_p.sub(fwd.scale(trail_len))
                 let (er, eg, eb): (f32, f32, f32) = match s.kind {
-                    .XWing => (1.0, 0.28, 0.42)
-                    .YWing | .NebulonFrigate | .CorellianCorvette => (1.0, 0.56, 0.18)
-                    _ => (0.24, 0.78, 1.0)
+                    .XWing | .Arc170 => (1.0, 0.28, 0.42)
+                    .YWing | .NebulonFrigate | .CorellianCorvette | .Providence | .Munificent | .Recusant | .VultureDroid | .HyenaBomber => (1.0, 0.56, 0.18)
+                    _ => (0.28, 0.80, 1.0)
                 }
                 beams.push(BeamInstance {
                     ax: end_p.x, ay: end_p.y, az: end_p.z
-                    width: if s.kind.is_capital() { 1.45 } else if s.kind.is_fighter() { 0.24 } else { 0.68 }
+                    width: if s.kind.is_capital() { 1.15 } else if s.kind.is_fighter() { 0.16 } else { 0.50 }
                     bx: start_p.x, by: start_p.y, bz: start_p.z
-                    r: er, g: eg, b: eb, alpha: 0.44
+                    r: er, g: eg, b: eb, alpha: 0.42
                 })
             }
         }
 
-        // Hyperspace exit light streak while warping in!
+        // Hyperspace exit flash streak
         if s.hyperspace_timer > 0.0 {
             let tail = s.pos.sub(forward_xz(s.yaw).scale(90.0 * (s.hyperspace_timer / 0.75)))
             beams.push(BeamInstance {
-                ax: tail.x, ay: tail.y, az: tail.z, width: s.radius * 0.45
+                ax: tail.x, ay: tail.y, az: tail.z, width: s.radius * 0.40
                 bx: s.pos.x, by: s.pos.y, bz: s.pos.z
                 r: 0.50, g: 0.88, b: 1.0, alpha: 0.92
             })
         }
 
-        // Tactical order line for selected player ships (subtle green move line, red attack focus line)
-        if s.selected && s.faction == b.player_faction {
-            if s.move_target is .Some(mt) {
-                beams.push(BeamInstance {
-                    ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.24
-                    bx: mt.x, by: 0.5, bz: mt.z
-                    r: 0.25, g: 0.95, b: 0.52, alpha: 0.30
-                })
-            } else if s.attack_target_id is .Some(tid) {
-                if b.find_ship_idx(tid) is .Some(ti) {
-                    let tp = match s.target_hardpoint_idx {
-                        .Some(hi) => b.ships[ti].hardpoint_world_pos(hi)
-                        .None => b.ships[ti].pos
-                    }
-                    beams.push(BeamInstance {
-                        ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.24
-                        bx: tp.x, by: tp.y, bz: tp.z
-                        r: 1.0, g: 0.28, b: 0.24, alpha: 0.26
-                    })
-                }
-            }
-        }
-
-        // Translucent glowing blue deflector shield bubble flares ONLY when actively impacted (keeps ships razor-sharp!)
-        if s.shield > 1.0 && (s.kind.is_capital() || s.kind.is_station()) && s.shield_hit_flash > 0.05 {
+        // Ultra-subtle rim-only deflector shield shimmer ONLY on direct shield impact
+        if s.shield > 1.0 && (s.kind.is_capital() || s.kind.is_base_station()) && s.shield_hit_flash > 0.12 {
             instances.push(MeshInstance {
                 px: s.pos.x, py: s.pos.y, pz: s.pos.z
-                scale: s.radius * 1.15
+                scale: s.radius * 1.12
                 yaw: s.yaw, pitch: 0.0, roll: 0.0
                 mesh_id: MESH_SHIELD
                 tint_r: 0.25, tint_g: 0.80, tint_b: 1.0
@@ -484,14 +461,15 @@ priv fn pack_battle_scene(
         }
     }
 
-    // 4. Glowing Laser / Turbolaser / Ion / Torpedo bolts
+    // 4. Razor-sharp Star Wars Turbolaser, Blaster, Republic Blue, Ion & Torpedo Bolts
     for p in b.projectiles {
         let tail = p.pos.sub(p.dir.scale(p.length))
         let (r, g, bl): (f32, f32, f32) = match p.weapon {
-            .EmpireLaser | .EmpireTurbolaser => (0.18, 1.0, 0.32)
-            .RebelLaser | .RebelTurbolaser => (1.0, 0.18, 0.14)
-            .IonBolt => (0.28, 0.72, 1.0)
-            .ProtonTorpedo => (1.0, 0.68, 0.18)
+            .EmpireLaser | .EmpireTurbolaser => (0.14, 1.0, 0.28)
+            .RebelLaser | .RebelTurbolaser => (1.0, 0.16, 0.12)
+            .RepublicLaser | .RepublicTurbolaser => (0.20, 0.68, 1.0)
+            .IonBolt => (0.34, 0.82, 1.0)
+            .ProtonTorpedo => (1.0, 0.66, 0.16)
         }
         beams.push(BeamInstance {
             ax: tail.x, ay: tail.y, az: tail.z, width: p.width
@@ -504,7 +482,6 @@ priv fn pack_battle_scene(
     for pt in b.particles {
         let life_t = clamp_f32(1.0 - pt.age / std.f32.max(0.01, pt.life), 0.0, 1.0)
         let sz = if pt.size < 0.0 {
-            // Shockwave ring expands cleanly from 0.2 -> 1.0 of its max radius!
             pt.size * (0.20 + (1.0 - life_t) * 1.15)
         } else {
             pt.size * (0.65 + (1.0 - life_t) * 0.95)
@@ -535,32 +512,52 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
     MacEngine.upload_meshes(mesh_lib.vertices, mesh_lib.ranges)
 
     let app = AppState.new()
-    // Optional start mode override for quick testing/capture
     if std.sys.Env.var("EAW_START_MODE") is .Some(m) {
-        if m == "battle" {
+        if m == "clash" {
+            app.chosen_faction = .Empire
+            app.chosen_map = .Endor
             app.start_skirmish()
-            // Advance a few ticks so battle has active laser fire right away if capturing
-            for _ in 0..90 {
-                app.battle.step(0.033)
-                app.ai.step(mut app.battle, 0.033)
-            }
-            app.camera.target = Vec3.zero()
-            app.camera.distance = 220.0
-        } else if m == "clash" {
-            app.start_skirmish()
-            let isd = app.battle.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-42.0, 0.0, -8.0), HALF_PI, false, false)
-            let mc80 = app.battle.spawn_ship(.MonCalamari, .Rebels, Vec3.new(44.0, 0.0, 8.0), -HALF_PI, false, false)
+            let isd = app.battle.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-34.0, 0.0, -8.0), HALF_PI + 0.16, false, false)
+            let _ = app.battle.spawn_ship(.VictoryCruiser, .Empire, Vec3.new(-62.0, 2.0, 38.0), HALF_PI + 0.08, false, false)
+            let mc80 = app.battle.spawn_ship(.MonCalamari, .Rebels, Vec3.new(46.0, 0.0, 10.0), -HALF_PI - 0.14, false, false)
+            app.battle.spawn_squadron(.TieFighter, .Empire, Vec3.new(4.0, 12.0, 18.0), HALF_PI, false, false)
+            app.battle.spawn_squadron(.XWing, .Rebels, Vec3.new(18.0, 10.0, -22.0), -HALF_PI, false, false)
             app.battle.select_all_combat()
             app.battle.issue_attack_order(mc80, .Some(0))
             if app.battle.find_ship_idx(isd) is .Some(ii) { app.battle.ships[ii].selected = true }
-            for _ in 0..85 {
+            for _ in 0..75 {
                 app.battle.step(0.033)
                 app.ai.step(mut app.battle, 0.033)
             }
-            app.camera.target = Vec3.zero()
-            app.camera.distance = 148.0
-            app.camera.pitch = 0.52
+            app.camera.target = Vec3.new(8.0, 2.0, 2.0)
+            app.camera.yaw = -0.52
+            app.camera.pitch = 0.46
+            app.camera.distance = 132.0
+        } else if m == "clonewars" {
+            app.chosen_faction = .Republic
+            app.chosen_map = .Coruscant
+            app.start_skirmish()
+            let ven = app.battle.spawn_ship(.Venator, .Republic, Vec3.new(-32.0, 0.0, -10.0), HALF_PI + 0.18, false, false)
+            let _ = app.battle.spawn_ship(.Acclamator, .Republic, Vec3.new(-60.0, 3.0, 40.0), HALF_PI + 0.10, false, false)
+            let prov = app.battle.spawn_ship(.Providence, .Separatists, Vec3.new(48.0, 0.0, 10.0), -HALF_PI - 0.16, false, false)
+            let _ = app.battle.spawn_ship(.Munificent, .Separatists, Vec3.new(72.0, -3.0, -34.0), -HALF_PI, false, false)
+            app.battle.spawn_squadron(.Arc170, .Republic, Vec3.new(4.0, 12.0, 16.0), HALF_PI, false, false)
+            app.battle.spawn_squadron(.VultureDroid, .Separatists, Vec3.new(20.0, 11.0, -20.0), -HALF_PI, false, false)
+            app.battle.select_all_combat()
+            app.battle.issue_attack_order(prov, .Some(0))
+            if app.battle.find_ship_idx(ven) is .Some(vi) { app.battle.ships[vi].selected = true }
+            for _ in 0..75 {
+                app.battle.step(0.033)
+                app.ai.step(mut app.battle, 0.033)
+            }
+            app.camera.target = Vec3.new(8.0, 2.0, 2.0)
+            app.camera.yaw = -0.52
+            app.camera.pitch = 0.46
+            app.camera.distance = 132.0
         } else if m == "galactic" {
+            app.start_galactic()
+        } else if m == "galactic_cw" {
+            app.chosen_faction = .Republic
             app.start_galactic()
         }
     }
@@ -572,14 +569,13 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
 
         match app.mode {
             .MainMenu => {
-                // Live 3D showcase battle running behind the Star Wars title menu!
                 app.battle.step(dt)
                 app.ai.step(mut app.battle, dt)
                 app.battle.sound_events.clear()
                 if app.battle.winner.is_some() {
-                    app.battle = make_showcase_battle(app.chosen_map, app.seed_counter + 3)
+                    app.battle = make_showcase_battle(app.chosen_map, app.chosen_faction, app.seed_counter + 3)
                 }
-                let focus = app.battle.action_focus_point()
+                let focus = app.battle.action_focus_point().add(Vec3.new(-14.0, 2.0, 0.0))
                 app.camera.step_cinematic(dt, focus)
                 let vp = app.camera.view_proj(inp.screen_w, inp.screen_h)
                 build_main_menu_hud(mut app.hud, inp.screen_w, inp.screen_h, app.chosen_faction, app.chosen_map, inp.mouse_x, inp.mouse_y)
@@ -619,19 +615,14 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                     app.battle.sound_events.clear()
                 }
 
-                let focus = app.battle.action_focus_point()
+                let focus = app.battle.action_focus_point().add(Vec3.new(-14.0, 2.0, 0.0))
                 app.camera.step_cinematic(dt, focus)
                 let vp2 = app.camera.view_proj(inp.screen_w, inp.screen_h)
 
                 build_battle_hud(
-                    mut app.hud,
-                    app.battle,
-                    app.camera,
-                    vp2,
-                    inp.screen_w, inp.screen_h,
-                    inp.mouse_x, inp.mouse_y,
-                    app.drag_active, app.drag_x0, app.drag_y0,
-                    app.audio.muted,
+                    mut app.hud, app.battle, app.camera, vp2,
+                    inp.screen_w, inp.screen_h, inp.mouse_x, inp.mouse_y,
+                    app.drag_active, app.drag_x0, app.drag_y0, app.audio.muted,
                 )
                 pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
 
@@ -673,10 +664,10 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 app.instances.clear()
                 app.beams.clear()
                 app.particles.clear()
-                // Render real spinning 3D planets aligned cleanly behind each Galactic Conquest star map node!
+
                 let sw = inp.screen_w
                 let sh = inp.screen_h
-                let map_h = sh - 178.0
+                let map_h = sh - 188.0
                 let gcam = Camera { target: Vec3.zero(), yaw: 0.0, pitch: 0.0, distance: 100.0, fov_y: 0.90, near: 1.0, far: 500.0 }
                 let gvp = gcam.view_proj(sw, sh)
                 let half_h = 100.0 * tan_f32(gcam.fov_y * 0.5)
@@ -687,22 +678,16 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                     let sy = 56.0 + pl.y * (map_h - 62.0)
                     let wx = ((sx / sw) * 2.0 - 1.0) * half_w
                     let wy = (1.0 - (sy / sh) * 2.0) * half_h
-                    let pr = if pi == app.galactic.selected_planet { 3.5 } else { 2.65 }
-                    let gbiome = map_biome_id(pl.map_id)
-                    let (tr, tg, tb): (f32, f32, f32) = match pi {
-                        7 => (0.85, 0.94, 1.0)  // Hoth ice tint
-                        9 => (0.62, 0.86, 1.0)  // Mon Cala ocean tint
-                        _ => (0.96, 0.96, 0.96)
-                    }
+                    let pr = if pi == app.galactic.selected_planet { 3.9 } else { 2.95 }
                     app.instances.push(MeshInstance {
                         px: wx, py: wy, pz: 0.0
                         scale: pr
-                        yaw: app.time * 0.28 + pi.to_f64().to_f32() * 0.9
+                        yaw: app.time * 0.25 + pi.to_f64().to_f32() * 0.9
                         pitch: 0.22, roll: 0.0
                         mesh_id: MESH_PLANET
-                        tint_r: tr, tint_g: tg, tint_b: tb
+                        tint_r: 0.96, tint_g: 0.96, tint_b: 0.96
                         glow: 0.0, flags: INST_FLAG_PLANET
-                        pad0: gbiome
+                        pad0: pl.map_id.biome_id()
                     })
                 }
                 let u = FrameUniforms {
@@ -711,7 +696,7 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                     time: app.time
                     fwd_x: 0.0, fwd_y: 0.0, fwd_z: -1.0
                     tan_half_fov: tan_f32(gcam.fov_y * 0.5)
-                    nebula_r: 0.05, nebula_g: 0.08, nebula_b: 0.16
+                    nebula_r: 0.04, nebula_g: 0.07, nebula_b: 0.14
                     screen_w: sw
                     screen_h: sh
                     mode_2d: 1
@@ -720,7 +705,6 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
             }
         }
 
-        // Synthesize and stream PCM audio chunk matching frame delta
         let want_samples = clamp_f32(dt * AUDIO_SAMPLE_RATE, 256.0, 1024.0).to_u64()
         let slice = app.audio_chunk.slice_mut(0, want_samples)
         app.audio.mix(mut slice)

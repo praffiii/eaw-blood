@@ -18,14 +18,14 @@ pub struct Camera {
 pub fn Camera.default_battle() -> Camera {
     Camera {
         target: Vec3.new(-110.0, 0.0, 0.0)
-        yaw: 0.0
-        pitch: 0.76
-        distance: 210.0
-        fov_y: 0.86
+        yaw: -0.42
+        pitch: 0.58
+        distance: 175.0
+        fov_y: 0.82
         near: 1.0
-        far: 2200.0
+        far: 2400.0
         cinematic: false
-        cinematic_angle: 0.0
+        cinematic_angle: -0.62
         shake: 0.0
     }
 }
@@ -95,9 +95,9 @@ pub fn Camera.step_cinematic(mut c: Camera, dt: f32, focus: Vec3) {
         c.shake = std.f32.max(0.0, c.shake - dt * 2.2)
     }
     if !c.cinematic { return }
-    c.cinematic_angle = wrap_angle(c.cinematic_angle + dt * 0.24)
+    c.cinematic_angle = wrap_angle(c.cinematic_angle + dt * 0.14)
     c.target = c.target.lerp(focus, clamp_f32(dt * 2.2, 0.0, 1.0))
     c.yaw = c.cinematic_angle
-    c.pitch = 0.34 + 0.10 * sin_f32(c.cinematic_angle * 1.7)
-    c.distance = lerp_f32(c.distance, 110.0, clamp_f32(dt * 1.8, 0.0, 1.0))
+    c.pitch = 0.28 + 0.07 * sin_f32(c.cinematic_angle * 1.4)
+    c.distance = lerp_f32(c.distance, 108.0, clamp_f32(dt * 1.8, 0.0, 1.0))
 }
