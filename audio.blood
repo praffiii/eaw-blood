@@ -7,7 +7,7 @@ namespace eaw
 
 pub const AUDIO_SAMPLE_RATE: f32 = 44100.0
 priv const MAX_VOICES: u64 = 32
-priv const CLIP_COUNT: u64 = 12
+priv const CLIP_COUNT: u64 = 16
 
 @derive(Copy)
 pub struct SampleRange {
@@ -54,6 +54,10 @@ priv fn sound_clip_id(ev: SoundEvent) -> u64 {
         .TieScreech => 9
         .UiClick => 10
         .StationUpgrade => 11
+        .AlertWarning => 12
+        .TargetLock => 13
+        .AbilitySurge => 14
+        .DroidChirp => 15
     }
 }
 
@@ -72,6 +76,10 @@ priv fn sound_mix_params(ev: SoundEvent) -> (f32, f32, f32) {
         .TieScreech => (0.56, 0.900, 0.06)
         .UiClick => (0.52, 0.030, 0.0)
         .StationUpgrade => (0.68, 0.150, 0.0)
+        .AlertWarning => (0.65, 0.450, 0.0)
+        .TargetLock => (0.58, 0.250, 0.0)
+        .AbilitySurge => (0.78, 0.250, 0.03)
+        .DroidChirp => (0.62, 0.800, 0.04)
     }
 }
 

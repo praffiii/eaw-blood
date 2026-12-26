@@ -1,11 +1,4 @@
-/// Pure Blood binary 3D mesh loader for compiled `.eawm` Star Wars 2-Era asset packs.
-/// Format (little-endian):
-///   magic: u32 = 0x4D574145 ("EAWM")
-///   version: u32 = 2
-///   mesh_count: u32 (26 = 25 ships/stations across Empire/Rebels/Republic/Separatists + 1 asteroid rock)
-///   vertex_count: u32
-///   ranges: [MeshRange; mesh_count]
-///   vertices: [MeshVertex; vertex_count] (12 x f32 = 48 bytes each)
+/// Pure Blood binary 3D mesh loader for compiled `.eawm` Star Wars 2-Era + Heroes & Defenses asset pack.
 namespace eaw
 
 priv fn read_u32_le(data: [u8], off: u64) -> u32 {
@@ -20,16 +13,15 @@ priv fn read_f32_le(data: [u8], off: u64) -> f32 {
     std.f32.from_bits(read_u32_le(data, off))
 }
 
-/// Parses an `.eawm` binary buffer into real sculpted meshes (ships/stations [0..25),
-/// real sculpted asteroid rock [25] -> slot MESH_ROCK=27), and appends the smooth high-res
-/// Planet Sphere (25), Shield Sphere (26), and Planetary Ring (28).
+/// Parses `.eawm` (32 meshes: 0..30 ships/heroes/defense towers + 31 asteroid rock -> MESH_ROCK=33),
+/// and appends high-res Planet Sphere (31), Shield Sphere (32), and Planetary Ring (34).
 pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
     if data.len() < 16 { return .None }
     let magic = read_u32_le(data, 0)
     let version = read_u32_le(data, 4)
     let mesh_count = read_u32_le(data, 8).to_u64()
     let vert_count = read_u32_le(data, 12).to_u64()
-    if magic != 0x4D574145 || version != 2 || mesh_count != 26 { return .None }
+    if magic != 0x4D574145 || version != 2 || mesh_count != 32 { return .None }
 
     let ranges_off: u64 = 16
     let verts_off: u64 = ranges_off + mesh_count * 8
@@ -37,7 +29,7 @@ pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
     if data.len() < needed { return .None }
 
     let proc_lib = build_mesh_library()
-    let extra_start = proc_lib.ranges[25].first_vertex.to_u64()
+    let extra_start = proc_lib.ranges[31].first_vertex.to_u64()
     let extra_count = proc_lib.vertices.len() - extra_start
     let vertices = Vec.with_capacity<MeshVertex>(vert_count + extra_count)
     let raw_ranges = Vec.with_capacity<MeshRange>(mesh_count)
@@ -66,37 +58,36 @@ pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
     }
 
     let ranges = Vec.with_capacity<MeshRange>(MESH_COUNT)
-    for id in 0..25 {
+    for id in 0..31 {
         ranges.push(raw_ranges[id])
     }
-    // 25: High-res Planet Sphere
-    let p25 = proc_lib.ranges[25]
-    let f25 = vertices.len().to_u32()
-    for k in p25.first_vertex.to_u64()..(p25.first_vertex.to_u64() + p25.vertex_count.to_u64()) {
+    // 31: Planet Sphere
+    let p31 = proc_lib.ranges[31]
+    let f31 = vertices.len().to_u32()
+    for k in p31.first_vertex.to_u64()..(p31.first_vertex.to_u64() + p31.vertex_count.to_u64()) {
         vertices.push(proc_lib.vertices[k])
     }
-    ranges.push(MeshRange { first_vertex: f25, vertex_count: p25.vertex_count })
-    // 26: Shield Sphere
-    let p26 = proc_lib.ranges[26]
-    let f26 = vertices.len().to_u32()
-    for k in p26.first_vertex.to_u64()..(p26.first_vertex.to_u64() + p26.vertex_count.to_u64()) {
+    ranges.push(MeshRange { first_vertex: f31, vertex_count: p31.vertex_count })
+    // 32: Shield Sphere
+    let p32 = proc_lib.ranges[32]
+    let f32_i = vertices.len().to_u32()
+    for k in p32.first_vertex.to_u64()..(p32.first_vertex.to_u64() + p32.vertex_count.to_u64()) {
         vertices.push(proc_lib.vertices[k])
     }
-    ranges.push(MeshRange { first_vertex: f26, vertex_count: p26.vertex_count })
-    // 27: Real sculpted Asteroid Rock from eawm[25]
-    ranges.push(raw_ranges[25])
-    // 28: Planetary Ring
-    let p28 = proc_lib.ranges[28]
-    let f28 = vertices.len().to_u32()
-    for k in p28.first_vertex.to_u64()..(p28.first_vertex.to_u64() + p28.vertex_count.to_u64()) {
+    ranges.push(MeshRange { first_vertex: f32_i, vertex_count: p32.vertex_count })
+    // 33: Sculpted Asteroid Rock from eawm[31]
+    ranges.push(raw_ranges[31])
+    // 34: Planetary Ring
+    let p34 = proc_lib.ranges[34]
+    let f34 = vertices.len().to_u32()
+    for k in p34.first_vertex.to_u64()..(p34.first_vertex.to_u64() + p34.vertex_count.to_u64()) {
         vertices.push(proc_lib.vertices[k])
     }
-    ranges.push(MeshRange { first_vertex: f28, vertex_count: p28.vertex_count })
+    ranges.push(MeshRange { first_vertex: f34, vertex_count: p34.vertex_count })
 
     .Some(MeshLibrary { vertices, ranges })
 }
 
-/// Loads `ships.eawm` from a filesystem path; falls back to procedural meshes if absent or corrupt.
 pub fn load_mesh_library_or_fallback(asset_dir: str) -> MeshLibrary needs { std.sys.Fs } {
     if !asset_dir.is_empty() {
         let path = "$asset_dir/ships.eawm"

@@ -20,7 +20,7 @@ test "real star wars sfx.eawa soundbank loads and mixes cleanly" {
         let synth = AudioSynth.new()
         assert synth.load_soundbank("assets")
         assert synth.has_samples
-        assert synth.clips.len() == 12
+        assert synth.clips.len() == 16
         synth.trigger(.Turbolaser)
         synth.trigger(.TieScreech)
         let buf = Vec.filled<f32>(1024, 0.0)

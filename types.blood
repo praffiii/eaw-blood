@@ -94,6 +94,26 @@ pub fn Faction.emblem_id(f: Faction) -> u32 {
     }
 }
 
+pub fn Faction.to_u32(f: Faction) -> u32 {
+    match f {
+        .Empire => 0
+        .Rebels => 1
+        .Republic => 2
+        .Separatists => 3
+        .Neutral => 4
+    }
+}
+
+pub fn Faction.from_u32(v: u32) -> Faction {
+    match v {
+        0 => .Empire
+        1 => .Rebels
+        2 => .Republic
+        3 => .Separatists
+        _ => .Neutral
+    }
+}
+
 /// Every distinct unit/structure type across BOTH eras (25 real sculpted Star Wars ships & stations).
 @derive(Copy, Eq, Show)
 pub enum ShipKind {
@@ -127,6 +147,14 @@ pub enum ShipKind {
     VultureDroid
     HyenaBomber
     SeparatistStation
+    // Iconic Hero Flagships & Aces (25..28)
+    ExecutorSSD
+    MillenniumFalcon
+    JediInterceptor
+    Malevolence
+    // Buildable Orbital Defense Satellites (29..30)
+    TurbolaserTower
+    IonTower
 }
 
 pub fn ShipKind.mesh_id(k: ShipKind) -> u32 {
@@ -156,6 +184,48 @@ pub fn ShipKind.mesh_id(k: ShipKind) -> u32 {
         .VultureDroid => 22
         .HyenaBomber => 23
         .SeparatistStation => 24
+        .ExecutorSSD => 25
+        .MillenniumFalcon => 26
+        .JediInterceptor => 27
+        .Malevolence => 28
+        .TurbolaserTower => 29
+        .IonTower => 30
+    }
+}
+
+pub fn ShipKind.from_u32(v: u32) -> ShipKind {
+    match v {
+        0 => .StarDestroyer
+        1 => .VictoryCruiser
+        2 => .TartanCruiser
+        3 => .TieFighter
+        4 => .TieBomber
+        5 => .ImperialStation
+        6 => .MonCalamari
+        7 => .NebulonFrigate
+        8 => .CorellianCorvette
+        9 => .XWing
+        10 => .YWing
+        11 => .RebelStation
+        12 => .MiningAsteroid
+        13 => .Venator
+        14 => .Acclamator
+        15 => .RepublicCorvette
+        16 => .V19Torrent
+        17 => .Arc170
+        18 => .RepublicStation
+        19 => .Providence
+        20 => .Munificent
+        21 => .Recusant
+        22 => .VultureDroid
+        23 => .HyenaBomber
+        24 => .SeparatistStation
+        25 => .ExecutorSSD
+        26 => .MillenniumFalcon
+        27 => .JediInterceptor
+        28 => .Malevolence
+        29 => .TurbolaserTower
+        _ => .IonTower
     }
 }
 
@@ -186,6 +256,12 @@ pub fn ShipKind.name(k: ShipKind) -> str {
         .VultureDroid => "Vulture Droid Fighter"
         .HyenaBomber => "Hyena Droid Bomber"
         .SeparatistStation => "Lucrehulk Battleship"
+        .ExecutorSSD => "Vader's Executor SSD"
+        .MillenniumFalcon => "Millennium Falcon"
+        .JediInterceptor => "Anakin's Eta-2 Actis"
+        .Malevolence => "Grievous's Malevolence"
+        .TurbolaserTower => "Turbolaser Defense Satellite"
+        .IonTower => "Ion & Repair Sensor Array"
     }
 }
 
@@ -216,16 +292,32 @@ pub fn ShipKind.short_name(k: ShipKind) -> str {
         .VultureDroid => "VULTURE"
         .HyenaBomber => "HYENA"
         .SeparatistStation => "LUCREHLK"
+        .ExecutorSSD => "EXECUTOR"
+        .MillenniumFalcon => "FALCON"
+        .JediInterceptor => "ANAKIN"
+        .Malevolence => "MALEVOL"
+        .TurbolaserTower => "TURBO SAT"
+        .IonTower => "ION/REP"
     }
 }
 
 pub fn ShipKind.faction(k: ShipKind) -> Faction {
     match k {
-        .StarDestroyer | .VictoryCruiser | .TartanCruiser | .TieFighter | .TieBomber | .ImperialStation => .Empire
-        .MonCalamari | .NebulonFrigate | .CorellianCorvette | .XWing | .YWing | .RebelStation => .Rebels
-        .Venator | .Acclamator | .RepublicCorvette | .V19Torrent | .Arc170 | .RepublicStation => .Republic
-        .Providence | .Munificent | .Recusant | .VultureDroid | .HyenaBomber | .SeparatistStation => .Separatists
-        .MiningAsteroid => .Neutral
+        .StarDestroyer | .VictoryCruiser | .TartanCruiser | .TieFighter | .TieBomber | .ImperialStation | .ExecutorSSD => .Empire
+        .MonCalamari | .NebulonFrigate | .CorellianCorvette | .XWing | .YWing | .RebelStation | .MillenniumFalcon => .Rebels
+        .Venator | .Acclamator | .RepublicCorvette | .V19Torrent | .Arc170 | .RepublicStation | .JediInterceptor => .Republic
+        .Providence | .Munificent | .Recusant | .VultureDroid | .HyenaBomber | .SeparatistStation | .Malevolence => .Separatists
+        .MiningAsteroid | .TurbolaserTower | .IonTower => .Neutral
+    }
+}
+
+pub fn hero_kind_for(f: Faction) -> ShipKind {
+    match f {
+        .Empire => .ExecutorSSD
+        .Rebels => .MillenniumFalcon
+        .Republic => .JediInterceptor
+        .Separatists => .Malevolence
+        .Neutral => .ExecutorSSD
     }
 }
 
@@ -239,8 +331,16 @@ pub fn station_kind_for(f: Faction) -> ShipKind {
     }
 }
 
+pub fn ShipKind.is_hero(k: ShipKind) -> bool {
+    k is .ExecutorSSD | .MillenniumFalcon | .JediInterceptor | .Malevolence
+}
+
+pub fn ShipKind.is_defense_tower(k: ShipKind) -> bool {
+    k is .TurbolaserTower | .IonTower
+}
+
 pub fn ShipKind.is_fighter(k: ShipKind) -> bool {
-    k is .TieFighter | .TieBomber | .XWing | .YWing | .V19Torrent | .Arc170 | .VultureDroid | .HyenaBomber
+    k is .TieFighter | .TieBomber | .XWing | .YWing | .V19Torrent | .Arc170 | .VultureDroid | .HyenaBomber | .JediInterceptor
 }
 
 pub fn ShipKind.is_bomber(k: ShipKind) -> bool {
@@ -248,11 +348,23 @@ pub fn ShipKind.is_bomber(k: ShipKind) -> bool {
 }
 
 pub fn ShipKind.is_capital(k: ShipKind) -> bool {
-    k is .StarDestroyer | .VictoryCruiser | .MonCalamari | .NebulonFrigate | .Venator | .Acclamator | .Providence | .Munificent
+    k is .StarDestroyer | .VictoryCruiser | .MonCalamari | .NebulonFrigate | .Venator | .Acclamator | .Providence | .Munificent | .ExecutorSSD | .Malevolence
 }
 
 pub fn ShipKind.is_station(k: ShipKind) -> bool {
-    k is .ImperialStation | .RebelStation | .RepublicStation | .SeparatistStation | .MiningAsteroid
+    k is .ImperialStation | .RebelStation | .RepublicStation | .SeparatistStation | .MiningAsteroid | .TurbolaserTower | .IonTower
+}
+
+pub fn ShipKind.sensor_radius(k: ShipKind) -> f32 {
+    match k {
+        .IonTower => 245.0
+        .ImperialStation | .RebelStation | .RepublicStation | .SeparatistStation => 220.0
+        .ExecutorSSD | .Malevolence => 210.0
+        .StarDestroyer | .MonCalamari | .Venator | .Providence => 185.0
+        .VictoryCruiser | .NebulonFrigate | .Acclamator | .Munificent => 165.0
+        .MiningAsteroid | .TurbolaserTower => 150.0
+        _ => 140.0
+    }
 }
 
 pub fn ShipKind.is_base_station(k: ShipKind) -> bool {
@@ -470,6 +582,44 @@ pub fn ship_spec(kind: ShipKind) -> ShipSpec {
             cost: 0, pop: 0, tech_req: 1, squad_count: 1,
             hangar_spawn_kind: .Some(.VultureDroid), hangar_cooldown: 16.0, mesh_scale: 1.0
         }
+        // --- ICONIC HERO FLAGSHIPS & LEGENDARY ACES ---
+        .ExecutorSSD => ShipSpec {
+            kind, hull: 5200.0, shield: 3600.0, shield_regen: 32.0, speed: 7.2, turn_rate: 0.20,
+            radius: 34.0, range: 185.0, fire_cooldown: 0.45, damage: 64.0, weapon: .EmpireTurbolaser,
+            cost: 2400, pop: 7, tech_req: 3, squad_count: 1,
+            hangar_spawn_kind: .Some(.TieFighter), hangar_cooldown: 11.0, mesh_scale: 1.0
+        }
+        .MillenniumFalcon => ShipSpec {
+            kind, hull: 820.0, shield: 760.0, shield_regen: 26.0, speed: 44.0, turn_rate: 2.8,
+            radius: 5.0, range: 98.0, fire_cooldown: 0.22, damage: 24.0, weapon: .RebelLaser,
+            cost: 950, pop: 2, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .JediInterceptor => ShipSpec {
+            kind, hull: 680.0, shield: 640.0, shield_regen: 24.0, speed: 49.0, turn_rate: 3.5,
+            radius: 3.2, range: 92.0, fire_cooldown: 0.20, damage: 22.0, weapon: .RepublicLaser,
+            cost: 900, pop: 2, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .Malevolence => ShipSpec {
+            kind, hull: 4800.0, shield: 3300.0, shield_regen: 30.0, speed: 7.8, turn_rate: 0.22,
+            radius: 31.0, range: 180.0, fire_cooldown: 0.48, damage: 60.0, weapon: .RebelTurbolaser,
+            cost: 2400, pop: 7, tech_req: 3, squad_count: 1,
+            hangar_spawn_kind: .Some(.VultureDroid), hangar_cooldown: 11.0, mesh_scale: 1.0
+        }
+        // --- BUILDABLE ORBITAL DEFENSE SATELLITES ---
+        .TurbolaserTower => ShipSpec {
+            kind, hull: 920.0, shield: 580.0, shield_regen: 12.0, speed: 0.0, turn_rate: 0.22,
+            radius: 7.5, range: 148.0, fire_cooldown: 0.58, damage: 34.0, weapon: .EmpireTurbolaser,
+            cost: 360, pop: 0, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .IonTower => ShipSpec {
+            kind, hull: 880.0, shield: 660.0, shield_regen: 16.0, speed: 0.0, turn_rate: 0.16,
+            radius: 8.0, range: 152.0, fire_cooldown: 0.72, damage: 26.0, weapon: .IonBolt,
+            cost: 420, pop: 0, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
     }
 }
 
@@ -515,6 +665,14 @@ pub fn default_hardpoints(kind: ShipKind) -> Vec<Hardpoint> {
             hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -2.5, 2.0), hp: 380.0, max_hp: 380.0, cooldown: 5.0 })
             hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.5, -22.0), hp: 400.0, max_hp: 400.0, cooldown: 0.0 })
         }
+        .ExecutorSSD | .Malevolence => {
+            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 13.0, -14.0), hp: 780.0, max_hp: 780.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-10.0, 4.0, 8.0), hp: 620.0, max_hp: 620.0, cooldown: 0.15 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(10.0, 4.0, 8.0), hp: 620.0, max_hp: 620.0, cooldown: 0.35 })
+            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 5.0, 22.0), hp: 600.0, max_hp: 600.0, cooldown: 0.65 })
+            hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -3.5, 4.0), hp: 640.0, max_hp: 640.0, cooldown: 4.0 })
+            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.5, -34.0), hp: 660.0, max_hp: 660.0, cooldown: 0.0 })
+        }
         .VictoryCruiser | .Acclamator => {
             hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 6.8, -6.0), hp: 280.0, max_hp: 280.0, cooldown: 0.0 })
             hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-5.0, 2.0, 3.5), hp: 240.0, max_hp: 240.0, cooldown: 0.3 })
@@ -550,7 +708,21 @@ pub fn default_hardpoints(kind: ShipKind) -> Vec<Hardpoint> {
     hps
 }
 
-/// Active ship / station / asteroid instance in a 3D Space Battle.
+@derive(Copy, Eq, Show)
+pub enum UnitStance {
+    Normal
+    HoldPosition
+    AttackMove
+}
+
+@derive(Copy, Eq, Show)
+pub enum AbilityKind {
+    PowerToWeapons
+    BoostShields
+    IonPulse
+}
+
+/// Active ship / hero / orbital defense satellite instance in a 3D Space Battle.
 pub struct Ship {
     pub id: u32
     pub kind: ShipKind
@@ -571,6 +743,7 @@ pub struct Ship {
     pub hangar_timer: f32 = 8.0
     pub selected: bool = false
     pub control_group: u8 = 0
+    pub stance: UnitStance = .Normal
     pub move_target: Option<Vec3> = .None
     pub attack_target_id: Option<u32> = .None
     pub target_hardpoint_idx: Option<u64> = .None
@@ -579,6 +752,13 @@ pub struct Ship {
     pub is_garrison: bool = false
     pub capture_progress: f32 = 0.0
     pub radius: f32 = 5.0
+    pub weapon_boost_timer: f32 = 0.0
+    pub weapon_boost_cd: f32 = 0.0
+    pub shield_boost_timer: f32 = 0.0
+    pub shield_boost_cd: f32 = 0.0
+    pub ion_pulse_cd: f32 = 0.0
+    pub emp_stun_timer: f32 = 0.0
+    pub repair_beam_target: Option<Vec3> = .None
 }
 
 @derive(Copy)

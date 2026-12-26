@@ -32,11 +32,11 @@ pub struct MeshRange {
     pub vertex_count: u32
 }
 
-pub const MESH_PLANET: u32 = 25
-pub const MESH_SHIELD: u32 = 26
-pub const MESH_ROCK: u32 = 27
-pub const MESH_RING: u32 = 28
-pub const MESH_COUNT: u64 = 29
+pub const MESH_PLANET: u32 = 31
+pub const MESH_SHIELD: u32 = 32
+pub const MESH_ROCK: u32 = 33
+pub const MESH_RING: u32 = 34
+pub const MESH_COUNT: u64 = 35
 
 priv const MAT_HULL: f32 = 0.0
 priv const MAT_GREEBLE: f32 = -1.0
@@ -752,30 +752,30 @@ priv fn build_planet_ring(mut v: Vec<MeshVertex>) {
     }
 }
 
-/// Generates all 29 procedural fallback 3D meshes into one contiguous vertex buffer for Metal.
+/// Generates all 35 procedural fallback 3D meshes into one contiguous vertex buffer for Metal.
 pub fn build_mesh_library() -> MeshLibrary {
-    let vertices = Vec.with_capacity<MeshVertex>(42000)
+    let vertices = Vec.with_capacity<MeshVertex>(52000)
     let ranges = Vec.with_capacity<MeshRange>(MESH_COUNT)
 
     for id in 0..MESH_COUNT {
         let start = vertices.len().to_u32()
         match id {
-            0 | 13 => build_star_destroyer(mut vertices)
+            0 | 13 | 25 => build_star_destroyer(mut vertices)
             1 | 14 => build_victory_cruiser(mut vertices)
-            2 | 15 => build_tartan_cruiser(mut vertices)
+            2 | 15 | 26 => build_tartan_cruiser(mut vertices)
             3 | 22 => build_tie_fighter(mut vertices)
             4 | 23 => build_tie_bomber(mut vertices)
             5 | 24 => build_imperial_station(mut vertices)
-            6 | 19 => build_mon_calamari(mut vertices)
+            6 | 19 | 28 => build_mon_calamari(mut vertices)
             7 | 20 => build_nebulon_frigate(mut vertices)
             8 | 21 => build_corellian_corvette(mut vertices)
-            9 | 16 => build_xwing(mut vertices)
+            9 | 16 | 27 => build_xwing(mut vertices)
             10 | 17 => build_ywing(mut vertices)
             11 | 18 => build_rebel_station(mut vertices)
-            12 => build_mining_asteroid(mut vertices)
-            25 => build_unit_sphere(mut vertices, 48, 32)
-            26 => build_unit_sphere(mut vertices, 24, 16)
-            27 => build_craggy_rock(mut vertices, Vec3.zero(), Vec3.new(1.0, 0.76, 0.90), 10, 7, 0.45, 0.41, 0.38)
+            12 | 29 | 30 => build_mining_asteroid(mut vertices)
+            31 => build_unit_sphere(mut vertices, 48, 32)
+            32 => build_unit_sphere(mut vertices, 24, 16)
+            33 => build_craggy_rock(mut vertices, Vec3.zero(), Vec3.new(1.0, 0.76, 0.90), 10, 7, 0.45, 0.41, 0.38)
             _ => build_planet_ring(mut vertices)
         }
         let count = vertices.len().to_u32() - start
