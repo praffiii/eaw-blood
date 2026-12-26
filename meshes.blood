@@ -18,6 +18,8 @@ pub struct MeshVertex {
     pub nx: f32
     pub ny: f32
     pub nz: f32
+    pub u: f32
+    pub v: f32
     pub r: f32
     pub g: f32
     pub b: f32
@@ -47,9 +49,9 @@ pub struct MeshLibrary {
 
 priv fn push_tri(mut verts: Vec<MeshVertex>, a: Vec3, b: Vec3, c: Vec3, r: f32, g: f32, bl: f32, em: f32) {
     let n = b.sub(a).cross(c.sub(a)).norm()
-    verts.push(MeshVertex { px: a.x, py: a.y, pz: a.z, nx: n.x, ny: n.y, nz: n.z, r, g, b: bl, emissive: em })
-    verts.push(MeshVertex { px: b.x, py: b.y, pz: b.z, nx: n.x, ny: n.y, nz: n.z, r, g, b: bl, emissive: em })
-    verts.push(MeshVertex { px: c.x, py: c.y, pz: c.z, nx: n.x, ny: n.y, nz: n.z, r, g, b: bl, emissive: em })
+    verts.push(MeshVertex { px: a.x, py: a.y, pz: a.z, nx: n.x, ny: n.y, nz: n.z, u: 0.0, v: 0.0, r, g, b: bl, emissive: em })
+    verts.push(MeshVertex { px: b.x, py: b.y, pz: b.z, nx: n.x, ny: n.y, nz: n.z, u: 1.0, v: 0.0, r, g, b: bl, emissive: em })
+    verts.push(MeshVertex { px: c.x, py: c.y, pz: c.z, nx: n.x, ny: n.y, nz: n.z, u: 1.0, v: 1.0, r, g, b: bl, emissive: em })
 }
 
 priv fn push_tri_smooth(
@@ -59,9 +61,15 @@ priv fn push_tri_smooth(
     c: Vec3, nc: Vec3,
     r: f32, g: f32, bl: f32, em: f32,
 ) {
-    verts.push(MeshVertex { px: a.x, py: a.y, pz: a.z, nx: na.x, ny: na.y, nz: na.z, r, g, b: bl, emissive: em })
-    verts.push(MeshVertex { px: b.x, py: b.y, pz: b.z, nx: nb.x, ny: nb.y, nz: nb.z, r, g, b: bl, emissive: em })
-    verts.push(MeshVertex { px: c.x, py: c.y, pz: c.z, nx: nc.x, ny: nc.y, nz: nc.z, r, g, b: bl, emissive: em })
+    let ua = 0.5 + atan2_f32(na.z, na.x) / TAU
+    let va = 0.5 - na.y * 0.5
+    let ub = 0.5 + atan2_f32(nb.z, nb.x) / TAU
+    let vb = 0.5 - nb.y * 0.5
+    let uc = 0.5 + atan2_f32(nc.z, nc.x) / TAU
+    let vc = 0.5 - nc.y * 0.5
+    verts.push(MeshVertex { px: a.x, py: a.y, pz: a.z, nx: na.x, ny: na.y, nz: na.z, u: ua, v: va, r, g, b: bl, emissive: em })
+    verts.push(MeshVertex { px: b.x, py: b.y, pz: b.z, nx: nb.x, ny: nb.y, nz: nb.z, u: ub, v: vb, r, g, b: bl, emissive: em })
+    verts.push(MeshVertex { px: c.x, py: c.y, pz: c.z, nx: nc.x, ny: nc.y, nz: nc.z, u: uc, v: vc, r, g, b: bl, emissive: em })
 }
 
 priv fn push_quad(mut verts: Vec<MeshVertex>, a: Vec3, b: Vec3, c: Vec3, d: Vec3, r: f32, g: f32, bl: f32, em: f32) {

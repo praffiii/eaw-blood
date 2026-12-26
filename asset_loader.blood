@@ -1,0 +1,97 @@
+/// Pure Blood binary 3D mesh loader for compiled `.eawm` Star Wars asset packs.
+/// Format (little-endian):
+///   magic: u32 = 0x4D574145 ("EAWM")
+///   version: u32 = 1
+///   mesh_count: u32
+///   vertex_count: u32
+///   ranges: [MeshRange; mesh_count] (first_vertex: u32, vertex_count: u32)
+///   vertices: [MeshVertex; vertex_count] (12 x f32 = 48 bytes each)
+namespace eaw
+
+priv fn read_u32_le(data: [u8], off: u64) -> u32 {
+    let b0 = data[off].to_u32()
+    let b1 = data[off + 1].to_u32()
+    let b2 = data[off + 2].to_u32()
+    let b3 = data[off + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+priv fn read_f32_le(data: [u8], off: u64) -> f32 {
+    std.f32.from_bits(read_u32_le(data, off))
+}
+
+/// Parses an `.eawm` binary buffer into ship meshes `[0..12)` and appends the procedural
+/// Mining Asteroid, Planet Sphere, Shield Sphere, Craggy Rock, and Planetary Ring meshes `[12..17)`.
+pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
+    if data.len() < 16 { return .None }
+    let magic = read_u32_le(data, 0)
+    let version = read_u32_le(data, 4)
+    let mesh_count = read_u32_le(data, 8).to_u64()
+    let vert_count = read_u32_le(data, 12).to_u64()
+    if magic != 0x4D574145 || version != 1 || mesh_count != 12 { return .None }
+
+    let ranges_off: u64 = 16
+    let verts_off: u64 = ranges_off + mesh_count * 8
+    let needed: u64 = verts_off + vert_count * 48
+    if data.len() < needed { return .None }
+
+    let proc_lib = build_mesh_library()
+    // Keep extra space for procedural scenery meshes [12..MESH_COUNT)
+    let extra_start = proc_lib.ranges[12].first_vertex.to_u64()
+    let extra_count = proc_lib.vertices.len() - extra_start
+    let vertices = Vec.with_capacity<MeshVertex>(vert_count + extra_count)
+    let ranges = Vec.with_capacity<MeshRange>(MESH_COUNT)
+
+    for i in 0..mesh_count {
+        let ro = ranges_off + i * 8
+        let first = read_u32_le(data, ro)
+        let count = read_u32_le(data, ro + 4)
+        ranges.push(MeshRange { first_vertex: first, vertex_count: count })
+    }
+
+    for i in 0..vert_count {
+        let vo = verts_off + i * 48
+        vertices.push(MeshVertex {
+            px: read_f32_le(data, vo)
+            py: read_f32_le(data, vo + 4)
+            pz: read_f32_le(data, vo + 8)
+            nx: read_f32_le(data, vo + 12)
+            ny: read_f32_le(data, vo + 16)
+            nz: read_f32_le(data, vo + 20)
+            u: read_f32_le(data, vo + 24)
+            v: read_f32_le(data, vo + 28)
+            r: read_f32_le(data, vo + 32)
+            g: read_f32_le(data, vo + 36)
+            b: read_f32_le(data, vo + 40)
+            emissive: read_f32_le(data, vo + 44)
+        })
+    }
+
+    // Append procedural meshes 12..17 (Mining Asteroid, Planet, Shield, Rock, Ring)
+    for id in 12..MESH_COUNT {
+        let pr = proc_lib.ranges[id]
+        let new_first = vertices.len().to_u32()
+        let p_start = pr.first_vertex.to_u64()
+        let p_end = p_start + pr.vertex_count.to_u64()
+        for k in p_start..p_end {
+            vertices.push(proc_lib.vertices[k])
+        }
+        ranges.push(MeshRange { first_vertex: new_first, vertex_count: pr.vertex_count })
+    }
+
+    .Some(MeshLibrary { vertices, ranges })
+}
+
+/// Loads `ships.eawm` from a filesystem path; falls back to procedural meshes if absent or corrupt.
+pub fn load_mesh_library_or_fallback(asset_dir: str) -> MeshLibrary needs { std.sys.Fs } {
+    if !asset_dir.is_empty() {
+        let path = "$asset_dir/ships.eawm"
+        let bytes = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] }
+        if !bytes.is_empty() {
+            if parse_eawm_library(bytes) is .Some(lib) {
+                return move lib
+            }
+        }
+    }
+    build_mesh_library()
+}
