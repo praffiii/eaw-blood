@@ -3,7 +3,7 @@ namespace eaw
 test "main menu hud registers clickable buttons" {
     let h = HudFrame.new()
     build_main_menu_hud(mut h, 1280.0, 800.0, .Empire, .Endor, 0.0, 0.0)
-    assert h.buttons.len() == 12
+    assert h.buttons.len() == 13
     assert !h.rects.is_empty()
     assert !h.texts.is_empty()
 }

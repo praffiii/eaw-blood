@@ -84,10 +84,12 @@ typedef struct {
 typedef struct {
     float mouse_x, mouse_y, mouse_dx, mouse_dy, scroll_y;
     float screen_w, screen_h, dt;
-    uint32_t left_down, right_down, left_pressed, left_released, right_pressed, right_released;
+    uint32_t left_down, right_down, middle_down, left_pressed, left_released, right_pressed, right_released;
     uint32_t shift_down, ctrl_down;
     uint32_t key_w, key_a, key_s, key_d, key_q, key_e;
     uint32_t key_space_pressed, key_c_pressed, key_esc_pressed, key_m_pressed, key_a_all_pressed;
+    uint32_t key_f_pressed, key_t_pressed, key_h_pressed, key_x_pressed, key_r_pressed;
+    uint32_t key_tab_pressed, key_z_pressed, key_v_pressed, key_b_pressed;
     int32_t key_digit_pressed;
     uint32_t quit_requested;
 } EawInputState;
@@ -814,12 +816,12 @@ static NSString *const kEawShaders =
 "        return float4(in.border.rgb * (1.0 + core * 0.6), a);\n"
 "    }\n"
 "\n"
-"    // Style 4: Real 3D Studio-Lit Ship Portrait Thumbnail (5x5 atlas of all 25 ships!)\n"
+"    // Style 4: Real 3D Studio-Lit Ship Portrait Thumbnail (6x6 atlas of all 31 ships, heroes & defense towers!)\n"
 "    if (in.style == 4u) {\n"
-"        uint idx = min(in.extra_id, 24u);\n"
-"        float col_i = float(idx % 5u);\n"
-"        float row_i = float(idx / 5u);\n"
-"        float2 suv = (float2(col_i, row_i) + in.uv) / 5.0;\n"
+"        uint idx = min(in.extra_id, 35u);\n"
+"        float col_i = float(idx % 6u);\n"
+"        float row_i = float(idx / 6u);\n"
+"        float2 suv = (float2(col_i, row_i) + in.uv) / 6.0;\n"
 "        float4 p = portrait_atlas.sample(samp, suv);\n"
 "        float2 pc = in.uv * 2.0 - 1.0;\n"
 "        float bg_glow = exp(-dot(pc, pc) * 1.8) * 0.24;\n"
@@ -1030,8 +1032,8 @@ static id<MTLTexture> g_portrait_atlas = nil;
 static id<MTLTexture> g_white_tex = nil;
 static id<MTLTexture> g_black_tex = nil;
 static id<MTLTexture> g_sky_tex = nil;
-static id<MTLTexture> g_ship_diff[26];
-static id<MTLTexture> g_ship_em[26];
+static id<MTLTexture> g_ship_diff[32];
+static id<MTLTexture> g_ship_em[32];
 static id<MTLTexture> g_planet_tex[6];
 static AVAudioPlayer *g_music_players[4] = { nil, nil, nil, nil };
 static int32_t g_active_music = -1;
@@ -1040,7 +1042,7 @@ static uint32_t g_music_muted = 0;
 static id<MTLBuffer> g_mesh_vbuf = nil;
 static EawMeshRange *g_mesh_ranges = NULL;
 static size_t g_mesh_range_count = 0;
-static float g_mesh_radius[26];
+static float g_mesh_radius[32];
 static EawGlyphQuad *g_glyph_scratch = NULL;
 static size_t g_glyph_cap = 0;
 static uint64_t g_frame_count = 0;
@@ -1060,10 +1062,13 @@ static uint64_t g_frame_count = 0;
 - (void)mouseMoved:(NSEvent *)ev { [self updateMouse:ev]; }
 - (void)mouseDragged:(NSEvent *)ev { [self updateMouse:ev]; }
 - (void)rightMouseDragged:(NSEvent *)ev { [self updateMouse:ev]; }
+- (void)otherMouseDragged:(NSEvent *)ev { [self updateMouse:ev]; }
 - (void)mouseDown:(NSEvent *)ev { [self updateMouse:ev]; g_inp.left_down = 1; g_inp.left_pressed = 1; }
 - (void)mouseUp:(NSEvent *)ev { [self updateMouse:ev]; g_inp.left_down = 0; g_inp.left_released = 1; }
 - (void)rightMouseDown:(NSEvent *)ev { [self updateMouse:ev]; g_inp.right_down = 1; g_inp.right_pressed = 1; }
 - (void)rightMouseUp:(NSEvent *)ev { [self updateMouse:ev]; g_inp.right_down = 0; g_inp.right_released = 1; }
+- (void)otherMouseDown:(NSEvent *)ev { [self updateMouse:ev]; g_inp.middle_down = 1; }
+- (void)otherMouseUp:(NSEvent *)ev { [self updateMouse:ev]; g_inp.middle_down = 0; }
 - (void)scrollWheel:(NSEvent *)ev {
     g_inp.scroll_y += (float)ev.scrollingDeltaY * (ev.hasPreciseScrollingDeltas ? 0.08f : 0.7f);
 }
@@ -1077,13 +1082,14 @@ static uint64_t g_frame_count = 0;
         if ([ch isEqualToString:@"q"]) { g_inp.quit_requested = 1; return; }
     }
     uint16_t kc = ev.keyCode;
-    if (kc == 13) g_inp.key_w = down ? 1 : 0;
-    else if (kc == 0) {
+    // WASD + Arrow keys both control effortless smooth camera panning!
+    if (kc == 13 || kc == 126) g_inp.key_w = down ? 1 : 0;
+    else if (kc == 0 || kc == 123) {
         g_inp.key_a = down ? 1 : 0;
-        if (down && !ev.isARepeat && (mods & NSEventModifierFlagCommand)) g_inp.key_a_all_pressed = 1;
+        if (down && !ev.isARepeat && kc == 0 && (mods & NSEventModifierFlagCommand)) g_inp.key_a_all_pressed = 1;
     }
-    else if (kc == 1) g_inp.key_s = down ? 1 : 0;
-    else if (kc == 2) g_inp.key_d = down ? 1 : 0;
+    else if (kc == 1 || kc == 125) g_inp.key_s = down ? 1 : 0;
+    else if (kc == 2 || kc == 124) g_inp.key_d = down ? 1 : 0;
     else if (kc == 12) g_inp.key_q = down ? 1 : 0;
     else if (kc == 14) g_inp.key_e = down ? 1 : 0;
     else if (down && !ev.isARepeat) {
@@ -1091,6 +1097,15 @@ static uint64_t g_frame_count = 0;
         else if (kc == 8) g_inp.key_c_pressed = 1;
         else if (kc == 53) g_inp.key_esc_pressed = 1;
         else if (kc == 46) g_inp.key_m_pressed = 1;
+        else if (kc == 3) g_inp.key_f_pressed = 1;     // F: Focus & Follow selected flagship
+        else if (kc == 17) g_inp.key_t_pressed = 1;    // T: Attack-Move
+        else if (kc == 4) g_inp.key_h_pressed = 1;     // H: Hold Position
+        else if (kc == 7) g_inp.key_x_pressed = 1;     // X: Stop
+        else if (kc == 15) g_inp.key_r_pressed = 1;    // R: Emergency Hyperspace Retreat
+        else if (kc == 48) g_inp.key_tab_pressed = 1;  // Tab: Toggle 1x/2x Speed
+        else if (kc == 6) g_inp.key_z_pressed = 1;     // Z: Power to Weapons
+        else if (kc == 9) g_inp.key_v_pressed = 1;     // V: Boost Shields
+        else if (kc == 11) g_inp.key_b_pressed = 1;    // B: Ion Mega-Pulse
         else if (kc == 18) g_inp.key_digit_pressed = 1;
         else if (kc == 19) g_inp.key_digit_pressed = 2;
         else if (kc == 20) g_inp.key_digit_pressed = 3;
@@ -1397,10 +1412,10 @@ static void mat4_persp_metal(float m[16], float fov_y, float aspect, float n, fl
     m[14] = (n * f) / (n - f);
 }
 
-// Photographs all 25 real sculpted Star Wars 3D ships offscreen into a 1000x1000 studio portrait atlas!
+// Photographs all 31 real sculpted Star Wars ships, heroes & defense towers offscreen into a 6x6 (1080x1080) atlas!
 static void bake_ship_portraits(void) {
     if (!g_mesh_vbuf || !g_mesh_ranges || !g_mesh_1x_pso || !g_shadow_tex) return;
-    const uint32_t tile = 200, grid = 5, W = tile * grid, H = tile * grid;
+    const uint32_t tile = 180, grid = 6, W = tile * grid, H = tile * grid;
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:YES];
     td.storageMode = MTLStorageModePrivate;
     td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -1433,7 +1448,7 @@ static void bake_ship_portraits(void) {
     su.sun_x = 0.65f; su.sun_y = 0.58f; su.sun_z = 0.48f; su.has_shadows = 0.0f;
     [enc setFragmentBytes:&su length:sizeof(su) atIndex:2];
 
-    size_t count = g_mesh_range_count < 25 ? g_mesh_range_count : 25;
+    size_t count = g_mesh_range_count < 31 ? g_mesh_range_count : 31;
     for (size_t mid = 0; mid < count; mid++) {
         uint32_t col = (uint32_t)(mid % grid);
         uint32_t row = (uint32_t)(mid / grid);
@@ -1548,7 +1563,7 @@ void eaw_mac_load_textures(const uint8_t *dir_bytes, size_t dir_len) {
         if (!g_device || !dir_bytes || dir_len == 0) return;
         NSString *base = [[NSString alloc] initWithBytes:dir_bytes length:dir_len encoding:NSUTF8StringEncoding];
         NSString *tdir = [base stringByAppendingPathComponent:@"textures"];
-        for (int i = 0; i < 25; i++) {
+        for (int i = 0; i < 31; i++) {
             NSString *dp = [tdir stringByAppendingPathComponent:[NSString stringWithFormat:@"ship_%d.jpg", i]];
             NSString *ep = [tdir stringByAppendingPathComponent:[NSString stringWithFormat:@"ship_%d_em.jpg", i]];
             id<MTLTexture> dt = load_image_texture(dp, YES);
@@ -1689,7 +1704,7 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
         g_white_tex = make_solid_tex(255, 255, 255, 255);
         g_black_tex = make_solid_tex(0, 0, 0, 255);
         g_sky_tex = make_solid_tex(4, 7, 15, 255);
-        for (int i = 0; i < 26; i++) {
+        for (int i = 0; i < 32; i++) {
             g_ship_diff[i] = g_white_tex;
             g_ship_em[i] = g_black_tex;
             g_mesh_radius[i] = 10.0f;
@@ -1721,7 +1736,7 @@ void eaw_mac_upload_meshes(const EawMeshVertex *verts, size_t vlen, const EawMes
         if (ranges && rlen > 0) {
             g_mesh_ranges = malloc(rlen * sizeof(EawMeshRange));
             memcpy(g_mesh_ranges, ranges, rlen * sizeof(EawMeshRange));
-            for (size_t m = 0; m < rlen && m < 26; m++) {
+            for (size_t m = 0; m < rlen && m < 32; m++) {
                 float max_r2 = 1.0f;
                 uint32_t st = ranges[m].first_vertex;
                 uint32_t cnt = ranges[m].vertex_count;
@@ -1750,6 +1765,15 @@ uint32_t eaw_mac_poll(EawInputState *out) {
         g_inp.key_esc_pressed = 0;
         g_inp.key_m_pressed = 0;
         g_inp.key_a_all_pressed = 0;
+        g_inp.key_f_pressed = 0;
+        g_inp.key_t_pressed = 0;
+        g_inp.key_h_pressed = 0;
+        g_inp.key_x_pressed = 0;
+        g_inp.key_r_pressed = 0;
+        g_inp.key_tab_pressed = 0;
+        g_inp.key_z_pressed = 0;
+        g_inp.key_v_pressed = 0;
+        g_inp.key_b_pressed = 0;
         g_inp.key_digit_pressed = -1;
 
         NSEvent *ev = nil;
@@ -1939,10 +1963,10 @@ void eaw_mac_render(
                 if ((instances[i].flags & 4u) != 0u) {
                     uint32_t b_id = instances[i].pad0;
                     dt = (b_id < 6u) ? g_planet_tex[b_id] : g_white_tex;
-                } else if (mid < 26) {
+                } else if (mid < 32) {
                     dt = g_ship_diff[mid];
                 }
-                id<MTLTexture> et = (mid < 26) ? g_ship_em[mid] : g_black_tex;
+                id<MTLTexture> et = (mid < 32) ? g_ship_em[mid] : g_black_tex;
                 [enc setFragmentTexture:dt atIndex:0];
                 [enc setFragmentTexture:et atIndex:1];
                 EawMeshRange r = g_mesh_ranges[mid];

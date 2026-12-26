@@ -1,6 +1,12 @@
-/// AAA Star Wars Tactical UI (Battlefront II / Squadrons / Empire at War Holotable)
-/// Features live 3D studio-lit ship portrait thumbnails, CoreGraphics vector faction emblems,
-/// smooth glowing hyperspace trade routes, circular radar, and dual-era (Civil War + Clone Wars) support.
+/// Full AAA Star Wars: Empire at War Tactical HUD & Galactic Conquest Holotable.
+/// Features:
+///   - Live 3D studio-lit ship, hero & defense tower portraits
+///   - Active Special Abilities bar (Power to Weapons [Z], Boost Shields [V], Ion Mega-Pulse [B])
+///   - Tactical Stances & Focus-Fire Hardpoint buttons (Attack-Move [T], Hold [H], Stop [X], Follow [F])
+///   - Buildable Orbital Defenses (Turbolaser Satellite & Ion/Repair Sensor Array) + Hero Flagship card
+///   - Sensor Fog-of-War filtered circular holographic radar + Live Tactical Radio Alert Feed
+///   - Planetary Orbital Bombardment shield collapse bar + Emergency Hyperspace Retreat + 1x/2x Speed
+///   - Galactic Conquest Save/Load Campaign, Split Fleet (Send Half), Auto-Resolve vs Command Battle, Planet Bonuses
 namespace eaw
 
 @derive(Copy, Eq, Show)
@@ -11,11 +17,21 @@ pub enum UiAction {
     PickMap(MapId)
     StartSkirmish
     StartGalactic
+    LoadCampaign
     Reinforce(ShipKind)
     UpgradeTech
+    TriggerAbility(AbilityKind)
+    CmdAttackMove
+    CmdHold
+    CmdStop
+    CmdFollow
+    FocusHardpoint(HardpointKind)
     TogglePause
+    ToggleSpeed
+    ToggleFog
     ToggleCinematic
     ToggleMute
+    RetreatBattle
     BackToMenu
     RestartBattle
     ReturnToGalaxy
@@ -23,7 +39,12 @@ pub enum UiAction {
     GalacticBuildShip(ShipKind)
     GalacticUpgradeStation
     GalacticLaunchTo(u64)
+    GalacticLaunchHalfTo(u64)
     GalacticTogglePause
+    GalacticToggleSpeed
+    GalacticSaveCampaign
+    GalacticCommandBattle
+    GalacticAutoResolve
 }
 
 @derive(Copy)
@@ -47,10 +68,10 @@ pub struct HudFrame {
 
 pub fn HudFrame.new() -> HudFrame {
     HudFrame {
-        rects: Vec.with_capacity<HudRect>(256)
-        texts: Vec.with_capacity<HudText>(160)
-        text_bytes: Vec.with_capacity<u8>(2560)
-        buttons: Vec.with_capacity<UiButton>(48)
+        rects: Vec.with_capacity<HudRect>(320)
+        texts: Vec.with_capacity<HudText>(200)
+        text_bytes: Vec.with_capacity<u8>(3200)
+        buttons: Vec.with_capacity<UiButton>(64)
     }
 }
 
@@ -99,7 +120,6 @@ pub fn HudFrame.holo_ring(mut h: HudFrame, cx: f32, cy: f32, diameter: f32, r: f
     })
 }
 
-/// Real offscreen 3D studio-rendered ship portrait thumbnail (`style = 4`, `pad0 = mesh_id`).
 pub fn HudFrame.ship_portrait(mut h: HudFrame, x: f32, y: f32, w: f32, hgt: f32, kind: ShipKind, tint: f32, alpha: f32) {
     h.rects.push(HudRect {
         x, y, w, h: hgt
@@ -108,7 +128,6 @@ pub fn HudFrame.ship_portrait(mut h: HudFrame, x: f32, y: f32, w: f32, hgt: f32,
     })
 }
 
-/// Crisp CoreGraphics vector faction crest (`style = 5`, `pad0 = emblem_id`).
 pub fn HudFrame.faction_emblem(mut h: HudFrame, x: f32, y: f32, size: f32, f: Faction, r: f32, g: f32, b: f32, a: f32) {
     h.rects.push(HudRect {
         x, y, w: size, h: size
@@ -117,7 +136,6 @@ pub fn HudFrame.faction_emblem(mut h: HudFrame, x: f32, y: f32, size: f32, f: Fa
     })
 }
 
-/// Smooth anti-aliased glowing holographic line from `(ax, ay)` to `(bx, by)` (`style = 6`).
 pub fn HudFrame.glow_line(mut h: HudFrame, ax: f32, ay: f32, bx: f32, by: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32) {
     h.rects.push(HudRect {
         x: ax, y: ay, w: bx, h: by
@@ -147,11 +165,11 @@ pub fn HudFrame.button(
     let (r, g, b, a): (f32, f32, f32, f32) = if disabled {
         (0.03, 0.04, 0.06, 0.45)
     } else if active {
-        (0.95, 0.78, 0.28, 0.16)
+        (0.95, 0.78, 0.28, 0.18)
     } else if hover {
         (0.95, 0.97, 1.0, 0.12)
     } else {
-        (0.03, 0.04, 0.06, 0.74)
+        (0.03, 0.04, 0.06, 0.76)
     }
     let (br, bg, bb, ba): (f32, f32, f32, f32) = if disabled {
         (1.0, 1.0, 1.0, 0.08)
@@ -164,16 +182,16 @@ pub fn HudFrame.button(
     }
     h.panel(x, y, w, hgt, r, g, b, a, br, bg, bb, ba)
     if active && !disabled {
-        h.rect(x, y + 6.0, 3.0, hgt - 12.0, 0.98, 0.80, 0.26, 1.0)
+        h.rect(x, y + 5.0, 3.0, hgt - 10.0, 0.98, 0.80, 0.26, 1.0)
     }
     let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.40, 0.42, 0.46) } else if active { (1.0, 0.92, 0.62) } else { (0.94, 0.96, 0.99) }
-    h.text(x + w * 0.5, y + hgt * 0.5 - 7.0, 13.5, 1, tr, tg, tb, 1.0, label)
+    let tsz: f32 = if hgt < 26.0 { 10.5 } else if w < 66.0 { 11.5 } else { 13.0 }
+    h.text(x + w * 0.5, y + hgt * 0.5 - tsz * 0.52, tsz, 1, tr, tg, tb, 1.0, label)
     if !disabled {
         h.buttons.push(UiButton { x, y, w, h: hgt, action })
     }
 }
 
-/// Faction button with integrated razor-sharp CoreGraphics Vector Faction Emblem!
 pub fn HudFrame.faction_button(
     mut h: HudFrame,
     x: f32, y: f32, w: f32, hgt: f32,
@@ -193,7 +211,6 @@ pub fn HudFrame.faction_button(
     h.buttons.push(UiButton { x, y, w, h: hgt, action: .PickFaction(f) })
 }
 
-/// Studio-grade Reinforcement / Shipyard Card featuring a REAL 3D Ship Portrait Render!
 pub fn HudFrame.ship_card(
     mut h: HudFrame,
     x: f32, y: f32, w: f32, hgt: f32,
@@ -202,13 +219,16 @@ pub fn HudFrame.ship_card(
     action: UiAction,
     active: bool,
     disabled: bool,
+    gold_frame: bool,
     mouse_x: f32, mouse_y: f32,
 ) {
     let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
     let (r, g, b, a): (f32, f32, f32, f32) = if disabled {
         (0.025, 0.032, 0.050, 0.52)
     } else if active {
-        (0.96, 0.78, 0.26, 0.20)
+        (0.96, 0.78, 0.26, 0.22)
+    } else if gold_frame {
+        (0.14, 0.11, 0.04, 0.82)
     } else if hover {
         (0.92, 0.96, 1.0, 0.14)
     } else {
@@ -216,7 +236,7 @@ pub fn HudFrame.ship_card(
     }
     let (br, bg, bb, ba): (f32, f32, f32, f32) = if disabled {
         (1.0, 1.0, 1.0, 0.08)
-    } else if active {
+    } else if active || gold_frame {
         (0.98, 0.82, 0.30, 0.95)
     } else if hover {
         (1.0, 1.0, 1.0, 0.60)
@@ -224,14 +244,14 @@ pub fn HudFrame.ship_card(
         (1.0, 1.0, 1.0, 0.18)
     }
     h.panel(x, y, w, hgt, r, g, b, a, br, bg, bb, ba)
-    if active && !disabled {
+    if (active || gold_frame) && !disabled {
         h.rect(x, y, w, 2.5, 0.98, 0.82, 0.28, 1.0)
     }
-    let ps = std.f32.min(w - 16.0, hgt - 28.0)
+    let ps = std.f32.min(w - 10.0, hgt - 28.0)
     h.ship_portrait(x + (w - ps) * 0.5, y + 3.0, ps, ps, kind, if disabled { 0.42 } else { 1.0 }, if disabled { 0.55 } else { 1.0 })
-    let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.44, 0.47, 0.52) } else if active { (1.0, 0.92, 0.62) } else { (0.94, 0.96, 1.0) }
-    h.text(x + w * 0.5, y + hgt - 24.0, 11.0, 1, tr, tg, tb, 1.0, kind.short_name())
-    h.text(x + w * 0.5, y + hgt - 12.5, 10.0, 1, if disabled { 0.45 } else { 0.96 }, if disabled { 0.45 } else { 0.80 }, if disabled { 0.48 } else { 0.30 }, 0.95, sub_label)
+    let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.44, 0.47, 0.52) } else if active || gold_frame { (1.0, 0.92, 0.62) } else { (0.94, 0.96, 1.0) }
+    h.text(x + w * 0.5, y + hgt - 23.5, 10.0, 1, tr, tg, tb, 1.0, kind.short_name())
+    h.text(x + w * 0.5, y + hgt - 12.0, 9.5, 1, if disabled { 0.45 } else { 0.96 }, if disabled { 0.45 } else { 0.80 }, if disabled { 0.48 } else { 0.30 }, 0.95, sub_label)
     if !disabled {
         h.buttons.push(UiButton { x, y, w, h: hgt, action })
     }
@@ -247,7 +267,7 @@ pub fn HudFrame.cta_button(
     let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
     let boost: f32 = if hover { 1.08 } else { 1.0 }
     h.panel(x, y, w, hgt, std.f32.min(1.0, 0.92 * boost), std.f32.min(1.0, 0.74 * boost), 0.24, 0.96, 1.0, 0.90, 0.55, 0.95)
-    h.text(x + w * 0.5, y + hgt * 0.5 - 8.0, 15.5, 1, 0.04, 0.05, 0.08, 1.0, label)
+    h.text(x + w * 0.5, y + hgt * 0.5 - 7.5, 14.5, 1, 0.04, 0.05, 0.08, 1.0, label)
     h.buttons.push(UiButton { x, y, w, h: hgt, action })
 }
 
@@ -276,7 +296,7 @@ pub fn HudFrame.minimap_to_world(h: HudFrame, mx: f32, my: f32, map_half: f32) -
     Vec3.new((nx * 2.0 - 1.0) * map_half, 0.0, (ny * 2.0 - 1.0) * map_half)
 }
 
-/// Dual-Era Minimalist Star Wars Main Menu (Galactic Civil War + The Clone Wars!)
+/// Dual-Era Main Menu with Continue Campaign button!
 pub fn build_main_menu_hud(
     mut h: HudFrame,
     sw: f32, sh: f32,
@@ -290,55 +310,50 @@ pub fn build_main_menu_hud(
     h.rect(0.0, 0.0, rail_w, sh, 0.012, 0.017, 0.028, 0.86)
     h.rect(rail_w - 1.0, 0.0, 1.0, sh, 1.0, 1.0, 1.0, 0.14)
 
-    // Wide-tracked Star Wars Cinema Title Block + Active Faction Crest
-    h.rect(32.0, 44.0, 38.0, 2.5, 0.96, 0.78, 0.26, 1.0)
-    h.faction_emblem(rail_w - 72.0, 42.0, 42.0, chosen_faction, 0.96, 0.79, 0.28, 0.88)
-    h.text(32.0, 56.0, 12.5, 0, 0.96, 0.78, 0.26, 0.95, "S T A R   W A R S")
-    h.text(32.0, 76.0, 36.0, 0, 0.97, 0.98, 1.0, 1.0, "EMPIRE AT WAR")
-    h.text(32.0, 120.0, 11.5, 0, 0.62, 0.68, 0.76, 0.90, "METAL PBR ENGINE  //  TWO-ERA EDITION")
+    h.rect(32.0, 40.0, 38.0, 2.5, 0.96, 0.78, 0.26, 1.0)
+    h.faction_emblem(rail_w - 72.0, 38.0, 42.0, chosen_faction, 0.96, 0.79, 0.28, 0.88)
+    h.text(32.0, 52.0, 12.5, 0, 0.96, 0.78, 0.26, 0.95, "S T A R   W A R S")
+    h.text(32.0, 72.0, 36.0, 0, 0.97, 0.98, 1.0, 1.0, "EMPIRE AT WAR")
+    h.text(32.0, 116.0, 11.5, 0, 0.62, 0.68, 0.76, 0.90, "METAL PBR ENGINE  //  TWO-ERA COMMAND")
 
     let fw = (rail_w - 74.0) * 0.5
+    h.text(32.0, 150.0, 11.0, 0, 0.56, 0.62, 0.70, 0.95, "GALACTIC ERA")
+    h.button(32.0, 168.0, fw, 36.0, "CIVIL WAR", .PickEra(.CivilWar), era == .CivilWar, false, mx, my)
+    h.button(42.0 + fw, 168.0, fw, 36.0, "CLONE WARS", .PickEra(.CloneWars), era == .CloneWars, false, mx, my)
 
-    // 1. Era selector: Galactic Civil War vs The Clone Wars!
-    h.text(32.0, 158.0, 11.0, 0, 0.56, 0.62, 0.70, 0.95, "GALACTIC ERA")
-    h.button(32.0, 176.0, fw, 38.0, "CIVIL WAR", .PickEra(.CivilWar), era == .CivilWar, false, mx, my)
-    h.button(42.0 + fw, 176.0, fw, 38.0, "CLONE WARS", .PickEra(.CloneWars), era == .CloneWars, false, mx, my)
-
-    // 2. Faction allegiance with crisp vector emblems
-    h.text(32.0, 232.0, 11.0, 0, 0.56, 0.62, 0.70, 0.95, "ALLEGIANCE")
+    h.text(32.0, 220.0, 11.0, 0, 0.56, 0.62, 0.70, 0.95, "ALLEGIANCE")
     if era == .CivilWar {
-        h.faction_button(32.0, 250.0, fw, 44.0, .Empire, "EMPIRE", chosen_faction == .Empire, mx, my)
-        h.faction_button(42.0 + fw, 250.0, fw, 44.0, .Rebels, "REBELLION", chosen_faction == .Rebels, mx, my)
+        h.faction_button(32.0, 238.0, fw, 42.0, .Empire, "EMPIRE", chosen_faction == .Empire, mx, my)
+        h.faction_button(42.0 + fw, 238.0, fw, 42.0, .Rebels, "REBELLION", chosen_faction == .Rebels, mx, my)
     } else {
-        h.faction_button(32.0, 250.0, fw, 44.0, .Republic, "REPUBLIC", chosen_faction == .Republic, mx, my)
-        h.faction_button(42.0 + fw, 250.0, fw, 44.0, .Separatists, "SEPARATISTS", chosen_faction == .Separatists, mx, my)
+        h.faction_button(32.0, 238.0, fw, 42.0, .Republic, "REPUBLIC", chosen_faction == .Republic, mx, my)
+        h.faction_button(42.0 + fw, 238.0, fw, 42.0, .Separatists, "SEPARATISTS", chosen_faction == .Separatists, mx, my)
     }
 
-    // 3. 6-World Star Wars Sector Picker
-    h.text(32.0, 312.0, 11.0, 0, 0.56, 0.62, 0.70, 0.95, "THEATER OF OPERATIONS")
-    h.button(32.0, 330.0, fw, 34.0, "ENDOR", .PickMap(.Endor), chosen_map == .Endor, false, mx, my)
-    h.button(42.0 + fw, 330.0, fw, 34.0, "YAVIN IV", .PickMap(.Yavin), chosen_map == .Yavin, false, mx, my)
-    h.button(32.0, 370.0, fw, 34.0, "CORUSCANT", .PickMap(.Coruscant), chosen_map == .Coruscant, false, mx, my)
-    h.button(42.0 + fw, 370.0, fw, 34.0, "TATOOINE", .PickMap(.Tatooine), chosen_map == .Tatooine, false, mx, my)
-    h.button(32.0, 410.0, fw, 34.0, "HOTH", .PickMap(.Hoth), chosen_map == .Hoth, false, mx, my)
-    h.button(42.0 + fw, 410.0, fw, 34.0, "MUSTAFAR", .PickMap(.Mustafar), chosen_map == .Mustafar, false, mx, my)
+    h.text(32.0, 296.0, 11.0, 0, 0.56, 0.62, 0.70, 0.95, "THEATER OF OPERATIONS")
+    h.button(32.0, 314.0, fw, 32.0, "ENDOR", .PickMap(.Endor), chosen_map == .Endor, false, mx, my)
+    h.button(42.0 + fw, 314.0, fw, 32.0, "YAVIN IV", .PickMap(.Yavin), chosen_map == .Yavin, false, mx, my)
+    h.button(32.0, 352.0, fw, 32.0, "CORUSCANT", .PickMap(.Coruscant), chosen_map == .Coruscant, false, mx, my)
+    h.button(42.0 + fw, 352.0, fw, 32.0, "TATOOINE", .PickMap(.Tatooine), chosen_map == .Tatooine, false, mx, my)
+    h.button(32.0, 390.0, fw, 32.0, "HOTH", .PickMap(.Hoth), chosen_map == .Hoth, false, mx, my)
+    h.button(42.0 + fw, 390.0, fw, 32.0, "MUSTAFAR", .PickMap(.Mustafar), chosen_map == .Mustafar, false, mx, my)
 
-    h.rect(32.0, 464.0, rail_w - 64.0, 1.0, 1.0, 1.0, 1.0, 0.12)
+    h.rect(32.0, 440.0, rail_w - 64.0, 1.0, 1.0, 1.0, 1.0, 0.12)
 
-    // Primary hero CTA + Galactic Conquest Campaign
-    h.cta_button(32.0, 482.0, rail_w - 64.0, 48.0, "DEPLOY TO SPACE SKIRMISH", .StartSkirmish, mx, my)
-    h.button(32.0, 542.0, rail_w - 64.0, 44.0, "GALACTIC CONQUEST", .StartGalactic, false, false, mx, my)
+    h.cta_button(32.0, 456.0, rail_w - 64.0, 46.0, "DEPLOY TO SPACE SKIRMISH", .StartSkirmish, mx, my)
+    h.button(32.0, 512.0, rail_w - 64.0, 42.0, "NEW GALACTIC CONQUEST", .StartGalactic, false, false, mx, my)
+    h.button(32.0, 562.0, rail_w - 64.0, 38.0, "LOAD SAVED CAMPAIGN", .LoadCampaign, false, false, mx, my)
 
-    let fy = sh - 96.0
+    let fy = sh - 102.0
     h.rect(32.0, fy - 12.0, rail_w - 64.0, 1.0, 1.0, 1.0, 1.0, 0.10)
-    h.text(32.0, fy, 11.0, 0, 0.54, 0.60, 0.68, 0.95, "L-DRAG  SELECT FLEET   //   R-CLICK  MOVE & ATTACK")
-    h.text(32.0, fy + 21.0, 11.0, 0, 0.54, 0.60, 0.68, 0.95, "R-DRAG / Q-E  ORBIT    //   WASD / SCROLL  CAMERA")
-    h.text(32.0, fy + 42.0, 11.0, 0, 0.54, 0.60, 0.68, 0.95, "SPACE  TACTICAL PAUSE  //   C  CINEMATIC CAMERA")
+    h.text(32.0, fy, 10.5, 0, 0.54, 0.60, 0.68, 0.95, "WASD / ARROWS  PAN    //  R-DRAG / M-DRAG  ORBIT")
+    h.text(32.0, fy + 19.0, 10.5, 0, 0.54, 0.60, 0.68, 0.95, "F  FOLLOW SHIP  //  Z-V-B  ABILITIES  //  T-H-X  STANCES")
+    h.text(32.0, fy + 38.0, 10.5, 0, 0.54, 0.60, 0.68, 0.95, "SPACE  PAUSE  //  TAB  1X-2X  //  C  CINEMA  //  R  RETREAT")
 
-    h.text(sw - 26.0, sh - 32.0, 12.0, 2, 0.86, 0.90, 0.96, 0.72, "${era.label()}  //  ${chosen_map.name()}")
+    h.text(sw - 26.0, sh - 30.0, 12.0, 2, 0.86, 0.90, 0.96, 0.72, "${era.label()}  //  ${chosen_map.name()}")
 }
 
-/// AAA Space Skirmish HUD with 3D Ship Portrait Reinforcement Dock, Vector Emblems & Clean Targeting Reticles.
+/// Complete Empire at War Tactical Space Battle HUD!
 pub fn build_battle_hud(
     mut h: HudFrame,
     b: BattleState,
@@ -351,47 +366,47 @@ pub fn build_battle_hud(
 ) {
     h.clear()
 
-    // Identify primary targeted enemy ship so hardpoint reticles ONLY clutter that focused enemy (clean cinema!)
     let focused_enemy_id: Option<u32> = .None
     if b.primary_selected_idx() is .Some(pidx) {
         focused_enemy_id = b.ships[pidx].attack_target_id
     }
 
-    // 1. Razor-thin world-projected status bars & hollow holographic hardpoint reticles
+    // 1. World-projected hull/shield bars (respecting Sensor Fog of War!)
     for s in b.ships {
-        if !s.alive || s.hyperspace_timer > 0.25 { continue }
+        if !s.alive || s.hyperspace_timer > 0.25 || !b.is_ship_visible_to_player(s) { continue }
         if vp.project(s.pos.add(Vec3.new(0.0, s.radius * 0.72 + 4.5, 0.0)), sw, sh) is .Some(sc) {
             if sc.x < -60.0 || sc.x > sw + 60.0 || sc.y < -40.0 || sc.y > sh + 40.0 { continue }
             let damaged = s.hull < s.max_hull * 0.99 || s.shield < s.max_shield * 0.99
-            if s.selected || damaged || s.kind.is_capital() || s.kind.is_base_station() {
-                let bw: f32 = if s.kind.is_capital() || s.kind.is_base_station() { 56.0 } else if s.kind.is_fighter() { 18.0 } else { 34.0 }
+            if s.selected || damaged || s.kind.is_capital() || s.kind.is_base_station() || s.kind.is_hero() {
+                let bw: f32 = if s.kind.is_hero() { 68.0 } else if s.kind.is_capital() || s.kind.is_base_station() { 56.0 } else if s.kind.is_fighter() { 18.0 } else { 34.0 }
                 let bx = sc.x - bw * 0.5
                 let by = sc.y - 10.0
                 let hull_frac = clamp_f32(s.hull / std.f32.max(1.0, s.max_hull), 0.0, 1.0)
-                let (hr, hg, hb): (f32, f32, f32) = if s.faction == b.player_faction {
+                let (hr, hg, hb): (f32, f32, f32) = if s.kind.is_hero() {
+                    (0.98, 0.82, 0.28)
+                } else if s.faction == b.player_faction {
                     (0.28, 0.92, 0.56)
                 } else if s.faction == .Neutral {
                     (0.96, 0.78, 0.26)
                 } else {
                     (0.96, 0.30, 0.26)
                 }
-                h.rect(bx, by, bw, 2.8, 0.04, 0.06, 0.10, 0.78)
-                h.rect(bx, by, bw * hull_frac, 2.8, hr, hg, hb, 0.95)
+                h.rect(bx, by, bw, 3.0, 0.04, 0.06, 0.10, 0.80)
+                h.rect(bx, by, bw * hull_frac, 3.0, hr, hg, hb, 0.95)
                 if s.max_shield > 0.0 {
                     let sh_frac = clamp_f32(s.shield / s.max_shield, 0.0, 1.0)
-                    h.rect(bx, by - 3.8, bw, 2.0, 0.04, 0.06, 0.10, 0.78)
-                    h.rect(bx, by - 3.8, bw * sh_frac, 2.0, 0.36, 0.84, 1.0, 0.95)
+                    h.rect(bx, by - 4.0, bw, 2.0, 0.04, 0.06, 0.10, 0.80)
+                    h.rect(bx, by - 4.0, bw * sh_frac, 2.0, 0.36, 0.84, 1.0, 0.95)
                 }
             }
         }
-        // Sleek hollow circular hardpoint reticles ONLY on the focused enemy capital ship (NO ugly solid colored pixels!)
         let show_hps = focused_enemy_id == .Some(s.id)
         if show_hps && s.faction == b.enemy_faction && !s.hardpoints.is_empty() && !cam.cinematic {
             for hp_i in 0..s.hardpoints.len() {
                 if s.hardpoints[hp_i].destroyed { continue }
                 let wp = s.hardpoint_world_pos(hp_i)
                 if vp.project(wp, sw, sh) is .Some(psc) {
-                    if psc.x > 0.0 && psc.x < sw && psc.y > 54.0 && psc.y < sh - 134.0 {
+                    if psc.x > 0.0 && psc.x < sw && psc.y > 54.0 && psc.y < sh - 150.0 {
                         let (pr, pg, pb): (f32, f32, f32) = match s.hardpoints[hp_i].kind {
                             .ShieldGenerator => (0.36, 0.86, 1.0)
                             .Turbolaser => (0.98, 0.34, 0.26)
@@ -399,14 +414,14 @@ pub fn build_battle_hud(
                             .Engines => (0.98, 0.80, 0.28)
                             .Hangar => (0.58, 0.94, 0.48)
                         }
-                        h.holo_ring(psc.x, psc.y, 13.0, pr, pg, pb, 0.82)
+                        h.holo_ring(psc.x, psc.y, 13.0, pr, pg, pb, 0.85)
                     }
                 }
             }
         }
     }
 
-    // 2. Selection drag marquee
+    // 2. Selection drag marquee & pending cursors
     if drag_active {
         let rx = std.f32.min(drag_x0, mx)
         let ry = std.f32.min(drag_y0, my)
@@ -416,63 +431,92 @@ pub fn build_battle_hud(
             h.box_flat(rx, ry, rw, rh, 0.96, 0.80, 0.28, 0.08, 0.96, 0.80, 0.28, 0.88)
         }
     }
-
-    // 3. Pending hyperspace jump beacon
     if b.pending_reinforce is .Some(rk) {
         h.holo_ring(mx, my, 46.0, 0.45, 0.88, 1.0, 0.95)
-        h.text(mx, my - 38.0, 12.5, 1, 0.55, 0.92, 1.0, 1.0, "DEPLOY ${rk.short_name()}")
+        h.text(mx, my - 38.0, 12.0, 1, 0.55, 0.92, 1.0, 1.0, "DEPLOY ${rk.short_name()}")
+    } else if b.pending_attack_move {
+        h.holo_ring(mx, my, 34.0, 0.98, 0.32, 0.24, 0.95)
+        h.text(mx, my - 30.0, 11.5, 1, 1.0, 0.42, 0.32, 1.0, "ATTACK-MOVE")
     }
 
-    // 4. Floating Top Telemetry Strip + Crisp Vector Faction Emblem
+    // 3. Top Tactical Telemetry & Command Bar
     let creds = b.credits_of(b.player_faction)
     let pop = b.pop_used(b.player_faction)
     let tech = b.tech_of(b.player_faction)
 
-    h.panel(16.0, 12.0, 326.0, 36.0, 0.02, 0.03, 0.05, 0.80, 1.0, 1.0, 1.0, 0.14)
-    h.rect(16.0, 12.0, 3.0, 36.0, 0.96, 0.78, 0.26, 1.0)
-    h.faction_emblem(26.0, 18.0, 24.0, b.player_faction, 0.96, 0.80, 0.28, 0.95)
-    h.text(58.0, 22.0, 13.5, 0, 0.96, 0.97, 1.0, 1.0, b.map.id.name())
-    h.text(330.0, 23.0, 11.0, 2, 0.62, 0.68, 0.76, 0.95, b.player_faction.short_tag())
+    h.panel(14.0, 10.0, 290.0, 34.0, 0.02, 0.03, 0.05, 0.82, 1.0, 1.0, 1.0, 0.14)
+    h.rect(14.0, 10.0, 3.0, 34.0, 0.96, 0.78, 0.26, 1.0)
+    h.faction_emblem(24.0, 15.0, 24.0, b.player_faction, 0.96, 0.80, 0.28, 0.95)
+    h.text(56.0, 20.0, 13.0, 0, 0.96, 0.97, 1.0, 1.0, b.map.id.name())
+    h.text(294.0, 21.0, 10.5, 2, 0.62, 0.68, 0.76, 0.95, b.player_faction.short_tag())
 
-    let mid_w: f32 = 330.0
-    let mid_x = (sw - mid_w) * 0.5
-    h.panel(mid_x, 12.0, mid_w, 36.0, 0.02, 0.03, 0.05, 0.80, 1.0, 1.0, 1.0, 0.14)
-    h.text(mid_x + 22.0, 22.0, 14.0, 0, 0.98, 0.82, 0.30, 1.0, "$creds CR")
-    h.text(sw * 0.5, 22.0, 14.0, 1, 0.92, 0.95, 0.98, 1.0, "FLEET $pop/${b.pop_cap}")
-    h.text(mid_x + mid_w - 22.0, 22.0, 14.0, 2, 0.56, 0.84, 1.0, 1.0, "TECH $tech")
+    let mid_w: f32 = 310.0
+    let mid_x = (sw - mid_w) * 0.5 - 38.0
+    h.panel(mid_x, 10.0, mid_w, 34.0, 0.02, 0.03, 0.05, 0.82, 1.0, 1.0, 1.0, 0.14)
+    h.text(mid_x + 18.0, 20.0, 13.5, 0, 0.98, 0.82, 0.30, 1.0, "$creds CR")
+    h.text(mid_x + mid_w * 0.5, 20.0, 13.5, 1, 0.92, 0.95, 0.98, 1.0, "FLEET $pop/${b.pop_cap}")
+    h.text(mid_x + mid_w - 18.0, 20.0, 13.5, 2, 0.56, 0.84, 1.0, 1.0, "TECH $tech")
 
-    h.button(sw - 332.0, 12.0, 74.0, 36.0, if b.paused { "RESUME" } else { "PAUSE" }, .TogglePause, b.paused, false, mx, my)
-    h.button(sw - 252.0, 12.0, 78.0, 36.0, "CINEMA", .ToggleCinematic, cam.cinematic, false, mx, my)
-    h.button(sw - 168.0, 12.0, 70.0, 36.0, if muted { "MUTED" } else { "AUDIO" }, .ToggleMute, muted, false, mx, my)
-    h.button(sw - 92.0, 12.0, 76.0, 36.0, "MENU", .BackToMenu, false, false, mx, my)
+    let spd_lbl = if b.sim_speed > 1.5 { "2X" } else { "1X" }
+    h.button(sw - 498.0, 10.0, 48.0, 34.0, spd_lbl, .ToggleSpeed, b.sim_speed > 1.5, false, mx, my)
+    h.button(sw - 444.0, 10.0, 56.0, 34.0, if b.fog_enabled { "FOG" } else { "SCAN" }, .ToggleFog, b.fog_enabled, false, mx, my)
+    h.button(sw - 382.0, 10.0, 74.0, 34.0, if b.retreating { "JUMPING" } else { "RETREAT" }, .RetreatBattle, b.retreating, false, mx, my)
+    h.button(sw - 302.0, 10.0, 68.0, 34.0, if b.paused { "PLAY" } else { "PAUSE" }, .TogglePause, b.paused, false, mx, my)
+    h.button(sw - 228.0, 10.0, 74.0, 34.0, "CINEMA", .ToggleCinematic, cam.cinematic, false, mx, my)
+    h.button(sw - 148.0, 10.0, 64.0, 34.0, if muted { "MUTE" } else { "SFX" }, .ToggleMute, muted, false, mx, my)
+    h.button(sw - 78.0, 10.0, 64.0, 34.0, "MENU", .BackToMenu, false, false, mx, my)
+
+    // 4. Live Star Wars Tactical Radio Alert Feed + Retreat / Bombardment Progress Banners
+    let ay: f32 = 54.0
+    if b.retreating {
+        let rw: f32 = 340.0
+        h.panel((sw - rw) * 0.5, ay, rw, 30.0, 0.14, 0.04, 0.03, 0.90, 0.98, 0.34, 0.24, 0.95)
+        h.text(sw * 0.5, ay + 8.0, 13.0, 1, 1.0, 0.88, 0.72, 1.0, "HYPERSPACE RETREAT IN ${b.retreat_timer.to_u64() + 1}S")
+        ay = ay + 36.0
+    } else if b.bombardment_active {
+        let bw: f32 = 380.0
+        h.panel((sw - bw) * 0.5, ay, bw, 38.0, 0.06, 0.04, 0.02, 0.90, 0.98, 0.78, 0.26, 0.95)
+        h.text(sw * 0.5, ay + 6.0, 12.0, 1, 0.98, 0.84, 0.36, 1.0, "ORBITAL BOMBARDMENT // PLANETARY SHIELDS ${b.planet_shield_hp.to_u64()}%")
+        h.rect((sw - bw) * 0.5 + 16.0, ay + 24.0, bw - 32.0, 6.0, 1.0, 1.0, 1.0, 0.12)
+        h.rect((sw - bw) * 0.5 + 16.0, ay + 24.0, (bw - 32.0) * (b.planet_shield_hp / 100.0), 6.0, 0.36, 0.84, 1.0, 0.95)
+        ay = ay + 44.0
+    }
+    for al in b.alerts {
+        let fade = clamp_f32(al.timer, 0.0, 1.0)
+        h.rect(14.0, ay, 3.0, 20.0, if al.urgent { 0.98 } else { 0.42 }, if al.urgent { 0.36 } else { 0.84 }, if al.urgent { 0.24 } else { 1.0 }, 0.90 * fade)
+        h.text(24.0, ay + 3.0, 11.5, 0, if al.urgent { 1.0 } else { 0.88 }, if al.urgent { 0.84 } else { 0.94 }, if al.urgent { 0.42 } else { 1.0 }, 0.92 * fade, al.text)
+        ay = ay + 22.0
+    }
 
     if cam.cinematic && b.winner.is_none() {
-        h.text(sw * 0.5, sh - 28.0, 12.5, 1, 0.84, 0.88, 0.94, 0.75, "CINEMATIC CAMERA   //   PRESS [C] TO EXIT")
+        h.text(sw * 0.5, sh - 28.0, 12.5, 1, 0.84, 0.88, 0.94, 0.78, "CINEMATIC DIRECTOR CAMERA   //   PRESS [C] TO EXIT")
         return
     }
 
-    // 5. Bottom-left Circular Holographic Tactical Radar
-    let msz: f32 = 166.0
-    let mmx: f32 = 18.0
-    let mmy = sh - msz - 16.0
+    // 5. Bottom-left Circular Holographic Tactical Radar (Fog of War aware!)
+    let msz: f32 = 160.0
+    let mmx: f32 = 14.0
+    let mmy = sh - msz - 14.0
     h.minimap_x = mmx
     h.minimap_y = mmy
     h.minimap_size = msz
-    h.radar_disc(mmx, mmy, msz, 0.015, 0.04, 0.07, 0.82, 0.45, 0.76, 0.96, 0.78)
+    h.radar_disc(mmx, mmy, msz, 0.015, 0.04, 0.07, 0.84, 0.45, 0.76, 0.96, 0.78)
     let half = b.map.map_half_size
     let cx_r = mmx + msz * 0.5
     let cy_r = mmy + msz * 0.5
     let max_r = msz * 0.44
     for s in b.ships {
-        if !s.alive { continue }
+        if !s.alive || !b.is_ship_visible_to_player(s) { continue }
         let rx = clamp_f32(s.pos.x / half, -0.95, 0.95) * max_r
         let ry = clamp_f32(s.pos.z / half, -0.95, 0.95) * max_r
         let d_r = Vec2.new(rx, ry).len()
         let scale_r = if d_r > max_r { max_r / d_r } else { 1.0 }
         let bx = cx_r + rx * scale_r
         let by = cy_r + ry * scale_r
-        let dot: f32 = if s.kind.is_base_station() { 7.0 } else if s.kind.is_capital() { 5.0 } else { 3.0 }
-        let (dr, dg, db): (f32, f32, f32) = if s.faction == b.player_faction {
+        let dot: f32 = if s.kind.is_hero() { 7.0 } else if s.kind.is_base_station() { 6.5 } else if s.kind.is_capital() { 4.8 } else { 3.0 }
+        let (dr, dg, db): (f32, f32, f32) = if s.kind.is_hero() {
+            (0.98, 0.82, 0.28)
+        } else if s.faction == b.player_faction {
             (0.32, 0.94, 0.58)
         } else if s.faction == .Neutral {
             (0.98, 0.80, 0.28)
@@ -485,109 +529,161 @@ pub fn build_battle_hud(
     let cry = clamp_f32(cam.target.z / half, -0.85, 0.85) * max_r
     h.box_flat(cx_r + crx - 11.0, cy_r + cry - 8.0, 22.0, 16.0, 0.0, 0.0, 0.0, 0.0, 0.98, 0.82, 0.30, 0.85)
 
-    // 6. Bottom-center Obsidian Reinforcement Dock with REAL 3D Ship Portrait Cards!
+    // 6. Bottom-center Obsidian Reinforcement, Hero & Orbital Defense Dock!
     let roster = faction_roster(b.player_faction)
-    let card_w: f32 = 96.0
-    let card_h: f32 = 88.0
-    let bar_w: f32 = 632.0
-    let bar_h: f32 = 114.0
-    let bar_x = std.f32.max(mmx + msz + 16.0, (sw - bar_w) * 0.5 - 32.0)
-    let bar_y = sh - bar_h - 16.0
-    h.panel(bar_x, bar_y, bar_w, bar_h, 0.018, 0.026, 0.044, 0.84, 1.0, 1.0, 1.0, 0.14)
-    h.text(bar_x + 14.0, bar_y + 7.0, 10.5, 0, 0.62, 0.68, 0.76, 0.95, "HYPERSPACE REINFORCEMENTS  //  ${b.player_faction.label()}")
+    let hero_k = hero_kind_for(b.player_faction)
+    let card_w: f32 = 76.0
+    let card_h: f32 = 82.0
+    let bar_w: f32 = 762.0
+    let bar_h: f32 = 108.0
+    let bar_x = mmx + msz + 12.0
+    let bar_y = sh - bar_h - 14.0
+    h.panel(bar_x, bar_y, bar_w, bar_h, 0.018, 0.026, 0.044, 0.86, 1.0, 1.0, 1.0, 0.14)
+    h.text(bar_x + 12.0, bar_y + 6.0, 10.0, 0, 0.62, 0.68, 0.76, 0.95, "REINFORCEMENTS  //  HERO FLAGSHIP  //  ORBITAL DEFENSES")
 
+    // 5 standard fleet cards
     for idx in 0..5 {
         let kind = roster[idx]
         let sp = ship_spec(kind)
-        let cx = bar_x + 12.0 + idx.to_f64().to_f32() * (card_w + 6.0)
-        let cy = bar_y + 21.0
+        let cx = bar_x + 10.0 + idx.to_f64().to_f32() * (card_w + 5.0)
+        let cy = bar_y + 20.0
         let locked = tech < sp.tech_req
         let can_afford = creds >= sp.cost && (pop + sp.pop <= b.pop_cap) && !locked
         let is_pending = b.pending_reinforce == .Some(kind)
-        let sub = if locked { "TECH ${sp.tech_req}" } else { "${sp.cost} CR" }
-        h.ship_card(cx, cy, card_w, card_h, kind, sub, .Reinforce(kind), is_pending, !can_afford, mx, my)
+        let sub = if locked { "TECH ${sp.tech_req}" } else { "${sp.cost}" }
+        h.ship_card(cx, cy, card_w, card_h, kind, sub, .Reinforce(kind), is_pending, !can_afford, false, mx, my)
     }
 
-    let up_x = bar_x + 12.0 + 5.0 * (card_w + 6.0)
+    // Slot 5: Iconic Gold Hero Flagship / Ace Card!
+    let hx = bar_x + 10.0 + 5.0 * (card_w + 5.0)
+    let hsp = ship_spec(hero_k)
+    let hero_out = b.has_hero_alive(b.player_faction)
+    let hero_locked = tech < hsp.tech_req
+    let hero_ok = !hero_out && !hero_locked && creds >= hsp.cost && (pop + hsp.pop <= b.pop_cap)
+    let hero_sub = if hero_out { "ACTIVE" } else if hero_locked { "TECH ${hsp.tech_req}" } else { "${hsp.cost}" }
+    h.ship_card(hx, bar_y + 20.0, card_w, card_h, hero_k, hero_sub, .Reinforce(hero_k), b.pending_reinforce == .Some(hero_k), !hero_ok, true, mx, my)
+
+    // Slot 6: Turbolaser Defense Satellite
+    let tx1 = bar_x + 10.0 + 6.0 * (card_w + 5.0)
+    let tsp1 = ship_spec(.TurbolaserTower)
+    h.ship_card(tx1, bar_y + 20.0, card_w, card_h, .TurbolaserTower, "${tsp1.cost}", .Reinforce(.TurbolaserTower), b.pending_reinforce == .Some(.TurbolaserTower), creds < tsp1.cost, false, mx, my)
+
+    // Slot 7: Ion & Repair Sensor Array
+    let tx2 = bar_x + 10.0 + 7.0 * (card_w + 5.0)
+    let tsp2 = ship_spec(.IonTower)
+    h.ship_card(tx2, bar_y + 20.0, card_w, card_h, .IonTower, "${tsp2.cost}", .Reinforce(.IonTower), b.pending_reinforce == .Some(.IonTower), creds < tsp2.cost, false, mx, my)
+
+    // Slot 8: Tech Upgrade
+    let up_x = bar_x + 10.0 + 8.0 * (card_w + 5.0)
     let up_cost = tech_upgrade_cost(tech)
     let up_disabled = tech >= 4 || !b.station_alive(b.player_faction) || creds < up_cost
-    h.button(up_x, bar_y + 21.0, 98.0, card_h, if tech >= 4 { "TECH MAX" } else { "TECH ${tech + 1}" }, .UpgradeTech, false, up_disabled, mx, my)
+    h.button(up_x, bar_y + 20.0, 92.0, card_h, if tech >= 4 { "TECH MAX" } else { "TECH ${tech + 1}" }, .UpgradeTech, false, up_disabled, mx, my)
 
-    // 7. Bottom-right Flagship & Subsystem Telemetry with REAL 3D Ship Portrait!
-    let insp_w: f32 = 286.0
-    let insp_h: f32 = 166.0
-    let insp_x = sw - insp_w - 16.0
-    let insp_y = sh - insp_h - 16.0
-    h.panel(insp_x, insp_y, insp_w, insp_h, 0.018, 0.026, 0.044, 0.86, 1.0, 1.0, 1.0, 0.14)
+    // 7. Bottom-right Flagship Inspector, Active Special Abilities & Tactical Commands!
+    let insp_w: f32 = 342.0
+    let insp_h: f32 = 224.0
+    let insp_x = sw - insp_w - 14.0
+    let insp_y = sh - insp_h - 14.0
+    h.panel(insp_x, insp_y, insp_w, insp_h, 0.018, 0.026, 0.044, 0.88, 1.0, 1.0, 1.0, 0.14)
     if b.primary_selected_idx() is .Some(sidx) {
         let sel = b.ships[sidx]
         h.rect(insp_x, insp_y, insp_w, 2.0, 0.96, 0.78, 0.26, 0.92)
-        h.panel(insp_x + 10.0, insp_y + 10.0, 58.0, 58.0, 0.01, 0.02, 0.04, 0.90, 1.0, 1.0, 1.0, 0.14)
-        h.ship_portrait(insp_x + 11.0, insp_y + 11.0, 56.0, 56.0, sel.kind, 1.0, 1.0)
-        h.text(insp_x + 78.0, insp_y + 12.0, 13.5, 0, 0.97, 0.98, 1.0, 1.0, sel.kind.name())
+        h.panel(insp_x + 10.0, insp_y + 10.0, 56.0, 56.0, 0.01, 0.02, 0.04, 0.90, 1.0, 1.0, 1.0, 0.14)
+        h.ship_portrait(insp_x + 11.0, insp_y + 11.0, 54.0, 54.0, sel.kind, 1.0, 1.0)
+        h.text(insp_x + 74.0, insp_y + 11.0, 13.5, 0, if sel.kind.is_hero() { 1.0 } else { 0.97 }, if sel.kind.is_hero() { 0.86 } else { 0.98 }, if sel.kind.is_hero() { 0.36 } else { 1.0 }, 1.0, sel.kind.name())
+
         let h_frac = clamp_f32(sel.hull / std.f32.max(1.0, sel.max_hull), 0.0, 1.0)
         let s_frac = if sel.max_shield > 0.0 { clamp_f32(sel.shield / sel.max_shield, 0.0, 1.0) } else { 0.0 }
-        h.text(insp_x + 78.0, insp_y + 34.0, 10.0, 0, 0.62, 0.68, 0.76, 0.95, "HULL")
-        h.rect(insp_x + 114.0, insp_y + 37.0, 114.0, 4.5, 1.0, 1.0, 1.0, 0.10)
-        h.rect(insp_x + 114.0, insp_y + 37.0, 114.0 * h_frac, 4.5, 0.28, 0.92, 0.56, 0.95)
-        h.text(insp_x + insp_w - 12.0, insp_y + 33.0, 10.5, 2, 0.90, 0.94, 0.98, 0.95, "${sel.hull.to_u64()}")
+        h.text(insp_x + 74.0, insp_y + 32.0, 9.5, 0, 0.62, 0.68, 0.76, 0.95, "HULL")
+        h.rect(insp_x + 108.0, insp_y + 35.0, 168.0, 4.5, 1.0, 1.0, 1.0, 0.10)
+        h.rect(insp_x + 108.0, insp_y + 35.0, 168.0 * h_frac, 4.5, 0.28, 0.92, 0.56, 0.95)
+        h.text(insp_x + insp_w - 10.0, insp_y + 31.0, 10.0, 2, 0.90, 0.94, 0.98, 0.95, "${sel.hull.to_u64()}")
 
-        h.text(insp_x + 78.0, insp_y + 50.0, 10.0, 0, 0.62, 0.68, 0.76, 0.95, "SHLD")
-        h.rect(insp_x + 114.0, insp_y + 53.0, 114.0, 4.5, 1.0, 1.0, 1.0, 0.10)
-        h.rect(insp_x + 114.0, insp_y + 53.0, 114.0 * s_frac, 4.5, 0.36, 0.84, 1.0, 0.95)
-        h.text(insp_x + insp_w - 12.0, insp_y + 49.0, 10.5, 2, 0.52, 0.88, 1.0, 0.95, "${sel.shield.to_u64()}")
+        h.text(insp_x + 74.0, insp_y + 47.0, 9.5, 0, 0.62, 0.68, 0.76, 0.95, "SHLD")
+        h.rect(insp_x + 108.0, insp_y + 50.0, 168.0, 4.5, 1.0, 1.0, 1.0, 0.10)
+        h.rect(insp_x + 108.0, insp_y + 50.0, 168.0 * s_frac, 4.5, 0.36, 0.84, 1.0, 0.95)
+        h.text(insp_x + insp_w - 10.0, insp_y + 46.0, 10.0, 2, 0.52, 0.88, 1.0, 0.95, "${sel.shield.to_u64()}")
+
+        // Row 1: Active Ship Special Abilities [Z] [V] [B]!
+        let ay0 = insp_y + 74.0
+        let aw: f32 = 104.0
+        let w_lbl = if sel.weapon_boost_timer > 0.0 { "WPN ${sel.weapon_boost_timer.to_u64() + 1}S" }
+            else if sel.weapon_boost_cd > 0.0 { "WPN ${sel.weapon_boost_cd.to_u64() + 1}S" }
+            else { "[Z] OVERDRIVE" }
+        let s_lbl = if sel.shield_boost_timer > 0.0 { "SHLD ${sel.shield_boost_timer.to_u64() + 1}S" }
+            else if sel.shield_boost_cd > 0.0 { "SHLD ${sel.shield_boost_cd.to_u64() + 1}S" }
+            else { "[V] SHIELDS" }
+        let i_lbl = if sel.ion_pulse_cd > 0.0 { "ION ${sel.ion_pulse_cd.to_u64() + 1}S" } else { "[B] ION PULSE" }
+        h.button(insp_x + 10.0, ay0, aw, 26.0, w_lbl, .TriggerAbility(.PowerToWeapons), sel.weapon_boost_timer > 0.0, sel.weapon_boost_cd > 0.0 && sel.weapon_boost_timer <= 0.0, mx, my)
+        h.button(insp_x + 119.0, ay0, aw, 26.0, s_lbl, .TriggerAbility(.BoostShields), sel.shield_boost_timer > 0.0, sel.max_shield <= 0.0 || (sel.shield_boost_cd > 0.0 && sel.shield_boost_timer <= 0.0), mx, my)
+        h.button(insp_x + 228.0, ay0, aw, 26.0, i_lbl, .TriggerAbility(.IonPulse), false, sel.ion_pulse_cd > 0.0, mx, my)
+
+        // Row 2: Tactical Stance & Camera Follow buttons!
+        let sy0 = insp_y + 106.0
+        let sw_b: f32 = 77.0
+        h.button(insp_x + 10.0, sy0, sw_b, 24.0, "[T] ATK-MV", .CmdAttackMove, b.pending_attack_move || sel.stance == .AttackMove, false, mx, my)
+        h.button(insp_x + 92.0, sy0, sw_b, 24.0, "[H] HOLD", .CmdHold, sel.stance == .HoldPosition, false, mx, my)
+        h.button(insp_x + 174.0, sy0, sw_b, 24.0, "[X] STOP", .CmdStop, false, false, mx, my)
+        h.button(insp_x + 256.0, sy0, sw_b, 24.0, "[F] FOLLOW", .CmdFollow, cam.follow_ship_id == .Some(sel.id), false, mx, my)
+
+        // Row 3: Quick Focus-Fire Enemy Hardpoint Subsystem Bar + Ship Subsystem Status
+        let fy0 = insp_y + 136.0
+        h.text(insp_x + 12.0, fy0, 9.5, 0, 0.60, 0.66, 0.74, 0.95, "FOCUS ENEMY SUBSYSTEM:")
+        h.button(insp_x + 148.0, fy0 - 3.0, 58.0, 20.0, "SHIELDS", .FocusHardpoint(.ShieldGenerator), false, false, mx, my)
+        h.button(insp_x + 211.0, fy0 - 3.0, 58.0, 20.0, "WEAPONS", .FocusHardpoint(.Turbolaser), false, false, mx, my)
+        h.button(insp_x + 274.0, fy0 - 3.0, 58.0, 20.0, "ENGINES", .FocusHardpoint(.Engines), false, false, mx, my)
 
         if !sel.hardpoints.is_empty() {
-            h.rect(insp_x + 12.0, insp_y + 74.0, insp_w - 24.0, 1.0, 1.0, 1.0, 1.0, 0.10)
             for hi in 0..sel.hardpoints.len() {
                 if hi >= 6 { break }
                 let hp = sel.hardpoints[hi]
                 let row = (hi / 2).to_f64().to_f32()
                 let col = (hi % 2).to_f64().to_f32()
-                let hx = insp_x + 14.0 + col * 134.0
-                let hy = insp_y + 82.0 + row * 25.0
+                let hx2 = insp_x + 12.0 + col * 164.0
+                let hy2 = insp_y + 160.0 + row * 20.0
                 let frac = if hp.destroyed { 0.0 } else { clamp_f32(hp.hp / std.f32.max(1.0, hp.max_hp), 0.0, 1.0) }
                 let (cr, cg, cb): (f32, f32, f32) = if hp.destroyed { (0.92, 0.26, 0.24) } else if frac > 0.5 { (0.34, 0.92, 0.58) } else { (0.98, 0.78, 0.26) }
-                h.text(hx, hy, 10.0, 0, 0.84, 0.88, 0.94, 0.92, hp.kind.label())
-                h.rect(hx, hy + 13.0, 120.0, 3.5, 1.0, 1.0, 1.0, 0.10)
-                h.rect(hx, hy + 13.0, 120.0 * frac, 3.5, cr, cg, cb, 0.95)
+                h.text(hx2, hy2, 9.0, 0, 0.84, 0.88, 0.94, 0.92, hp.kind.label())
+                h.rect(hx2 + 68.0, hy2 + 3.0, 82.0, 3.5, 1.0, 1.0, 1.0, 0.10)
+                h.rect(hx2 + 68.0, hy2 + 3.0, 82.0 * frac, 3.5, cr, cg, cb, 0.95)
             }
-        } else {
-            h.text(insp_x + 14.0, insp_y + 88.0, 11.5, 0, 0.66, 0.72, 0.80, 0.92, "RIGHT-CLICK ENEMY HARDPOINTS")
-            h.text(insp_x + 14.0, insp_y + 106.0, 11.5, 0, 0.66, 0.72, 0.80, 0.92, "TO DISABLE SHIELDS & ENGINES")
         }
     } else {
-        h.text(insp_x + 14.0, insp_y + 12.0, 13.0, 0, 0.96, 0.78, 0.26, 1.0, "FLEET COMMAND")
-        h.rect(insp_x + 14.0, insp_y + 32.0, insp_w - 28.0, 1.0, 1.0, 1.0, 1.0, 0.10)
-        h.text(insp_x + 14.0, insp_y + 42.0, 11.5, 0, 0.72, 0.78, 0.86, 0.92, "L-DRAG   Box Select Ships")
-        h.text(insp_x + 14.0, insp_y + 62.0, 11.5, 0, 0.72, 0.78, 0.86, 0.92, "R-CLICK  Move / Focus Fire")
-        h.text(insp_x + 14.0, insp_y + 82.0, 11.5, 0, 0.72, 0.78, 0.86, 0.92, "R-CLICK  Target Hardpoint Ring")
-        h.text(insp_x + 14.0, insp_y + 102.0, 11.5, 0, 0.72, 0.78, 0.86, 0.92, "CTRL+1-9 Assign Control Group")
-        h.text(insp_x + 14.0, insp_y + 122.0, 11.5, 0, 0.72, 0.78, 0.86, 0.92, "CMD+A    Select All  |  C Cinema")
+        h.text(insp_x + 14.0, insp_y + 14.0, 13.0, 0, 0.96, 0.78, 0.26, 1.0, "TACTICAL COMMAND")
+        h.rect(insp_x + 14.0, insp_y + 34.0, insp_w - 28.0, 1.0, 1.0, 1.0, 1.0, 0.10)
+        h.text(insp_x + 14.0, insp_y + 46.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "L-DRAG / CLICK   Select Ships (Cmd+A All)")
+        h.text(insp_x + 14.0, insp_y + 66.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "R-CLICK          Move / Attack Hardpoint")
+        h.text(insp_x + 14.0, insp_y + 86.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "Z / V / B        Weapons / Shields / Ion Pulse")
+        h.text(insp_x + 14.0, insp_y + 106.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "T / H / X        Attack-Move / Hold / Stop")
+        h.text(insp_x + 14.0, insp_y + 126.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "F / C / TAB      Follow Ship / Cinema / 2x Speed")
+        h.text(insp_x + 14.0, insp_y + 146.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "WASD / ARROWS    Smooth Glide Camera")
+        h.text(insp_x + 14.0, insp_y + 166.0, 11.0, 0, 0.74, 0.80, 0.88, 0.92, "R-DRAG / SCROLL  Cinematic Orbit & Zoom")
     }
 
     if b.winner is .Some(win) {
-        let vw: f32 = 440.0
-        let vh: f32 = 224.0
+        let vw: f32 = 450.0
+        let vh: f32 = 228.0
         let vx = (sw - vw) * 0.5
         let vy = (sh - vh) * 0.5
-        let player_won = win == b.player_faction
-        let (tr, tg, tb): (f32, f32, f32) = if player_won { (0.98, 0.80, 0.26) } else { (0.96, 0.30, 0.26) }
+        let player_won = win == b.player_faction && !b.retreated
+        let (tr, tg, tb): (f32, f32, f32) = if b.retreated { (0.45, 0.84, 1.0) } else if player_won { (0.98, 0.80, 0.26) } else { (0.96, 0.30, 0.26) }
         h.panel(vx, vy, vw, vh, 0.02, 0.03, 0.05, 0.94, tr, tg, tb, 0.88)
-        h.text(sw * 0.5, vy + 28.0, 28.0, 1, tr, tg, tb, 1.0, if player_won { "SECTOR SECURED" } else { "FLEET DEFEATED" })
-        h.text(sw * 0.5, vy + 70.0, 14.0, 1, 0.92, 0.95, 0.98, 1.0, "${win.label()} CONTROLS THE SECTOR")
-        h.text(sw * 0.5, vy + 98.0, 12.5, 1, 0.64, 0.70, 0.78, 1.0, "${b.side_a.short_tag()} KILLS: ${b.kills_a}   |   ${b.side_b.short_tag()} KILLS: ${b.kills_b}")
+        let title = if b.retreated { "HYPERSPACE RETREAT" } else if player_won { "SECTOR SECURED" } else { "FLEET DEFEATED" }
+        h.text(sw * 0.5, vy + 28.0, 27.0, 1, tr, tg, tb, 1.0, title)
+        let sub = if b.retreated { "SURVIVING SHIPS JUMPED TO SAFETY" } else { "${win.label()} CONTROLS THE SECTOR" }
+        h.text(sw * 0.5, vy + 70.0, 13.5, 1, 0.92, 0.95, 0.98, 1.0, sub)
+        h.text(sw * 0.5, vy + 98.0, 12.0, 1, 0.64, 0.70, 0.78, 1.0, "${b.side_a.short_tag()} KILLS: ${b.kills_a}   |   ${b.side_b.short_tag()} KILLS: ${b.kills_b}")
         if b.is_galactic_battle {
-            h.cta_button(vx + 60.0, vy + 144.0, vw - 120.0, 44.0, "RETURN TO GALAXY MAP", .ReturnToGalaxy, mx, my)
+            h.cta_button(vx + 60.0, vy + 146.0, vw - 120.0, 44.0, "RETURN TO GALAXY MAP", .ReturnToGalaxy, mx, my)
         } else {
-            h.cta_button(vx + 28.0, vy + 144.0, 182.0, 44.0, "PLAY AGAIN", .RestartBattle, mx, my)
-            h.button(vx + 230.0, vy + 144.0, 182.0, 44.0, "MAIN MENU", .BackToMenu, false, false, mx, my)
+            h.cta_button(vx + 28.0, vy + 146.0, 186.0, 44.0, "PLAY AGAIN", .RestartBattle, mx, my)
+            h.button(vx + 236.0, vy + 146.0, 186.0, 44.0, "MAIN MENU", .BackToMenu, false, false, mx, my)
         }
     }
 }
 
-/// AAA Dual-Era Star Wars Galactic Conquest Holotable — smooth glowing hyperspace lanes,
-/// spinning 3D planets, vector faction crests, and 3D ship portrait shipyard dock!
+/// Deep Dual-Era Galactic Conquest Holotable with Save/Load, Split Fleets, Hero Building,
+/// Planet Bonuses, 1x/2x Speed, and Command vs Auto-Resolve Invasion Modal!
 pub fn build_galactic_hud(
     mut h: HudFrame,
     g: GalacticState,
@@ -595,26 +691,31 @@ pub fn build_galactic_hud(
     mx: f32, my: f32,
 ) {
     h.clear()
-    let map_h = sh - 188.0
+    let map_h = sh - 196.0
 
-    // Concentric holotable coordinate rings
     let gcx = sw * 0.50
     let gcy = 56.0 + (map_h - 62.0) * 0.50
     h.holo_ring(gcx, gcy, 220.0, 0.40, 0.74, 1.0, 0.14)
     h.holo_ring(gcx, gcy, 440.0, 0.40, 0.74, 1.0, 0.11)
     h.holo_ring(gcx, gcy, 680.0, 0.40, 0.74, 1.0, 0.08)
 
-    // Floating top header with crisp Vector Faction Emblem
     h.panel(16.0, 12.0, sw - 32.0, 44.0, 0.018, 0.026, 0.044, 0.86, 1.0, 1.0, 1.0, 0.14)
     h.rect(16.0, 12.0, 3.0, 44.0, 0.96, 0.78, 0.26, 1.0)
     h.faction_emblem(28.0, 20.0, 28.0, g.player_faction, 0.96, 0.80, 0.28, 0.95)
     let creds = g.credits_of(g.player_faction)
-    h.text(66.0, 25.0, 15.0, 0, 0.97, 0.98, 1.0, 1.0, "GALACTIC CONQUEST  //  ${g.era.label()}  //  ${g.player_faction.label()}")
-    h.text(sw * 0.62, 25.0, 14.5, 1, 0.98, 0.82, 0.30, 1.0, "DAY ${g.day}    |    $creds CR")
-    h.button(sw - 210.0, 18.0, 86.0, 32.0, if g.paused { "RESUME" } else { "PAUSE" }, .GalacticTogglePause, g.paused, false, mx, my)
-    h.button(sw - 114.0, 18.0, 82.0, 32.0, "MENU", .BackToMenu, false, false, mx, my)
+    h.text(66.0, 25.0, 14.5, 0, 0.97, 0.98, 1.0, 1.0, "GALACTIC CONQUEST  //  ${g.era.label()}")
+    h.text(sw * 0.52, 25.0, 14.0, 1, 0.98, 0.82, 0.30, 1.0, "DAY ${g.day}   |   $creds CR")
+    h.button(sw - 392.0, 18.0, 74.0, 32.0, "SAVE", .GalacticSaveCampaign, false, false, mx, my)
+    h.button(sw - 310.0, 18.0, 56.0, 32.0, if g.sim_speed > 1.5 { "2X" } else { "1X" }, .GalacticToggleSpeed, g.sim_speed > 1.5, false, mx, my)
+    h.button(sw - 246.0, 18.0, 82.0, 32.0, if g.paused { "PLAY" } else { "PAUSE" }, .GalacticTogglePause, g.paused, false, mx, my)
+    h.button(sw - 156.0, 18.0, 70.0, 32.0, "LOAD", .LoadCampaign, false, false, mx, my)
+    h.button(sw - 80.0, 18.0, 60.0, 32.0, "MENU", .BackToMenu, false, false, mx, my)
 
-    // Smooth anti-aliased glowing continuous hyperspace trade routes!
+    if g.status_timer > 0.0 && !g.status_banner.is_empty() {
+        h.panel((sw - 480.0) * 0.5, 62.0, 480.0, 26.0, 0.02, 0.04, 0.07, 0.88, 0.96, 0.80, 0.28, 0.72)
+        h.text(sw * 0.5, 68.0, 11.5, 1, 0.98, 0.88, 0.45, 1.0, g.status_banner)
+    }
+
     for l in g.lanes {
         let pa = g.planets[l.a]
         let pb = g.planets[l.b]
@@ -623,14 +724,10 @@ pub fn build_galactic_hud(
         let bx = pb.x * sw
         let by = 56.0 + pb.y * (map_h - 62.0)
         let hi = l.a == g.selected_planet || l.b == g.selected_planet
-        if hi {
-            h.glow_line(ax, ay, bx, by, 3.2, 0.98, 0.82, 0.32, 0.90)
-        } else {
-            h.glow_line(ax, ay, bx, by, 2.0, 0.38, 0.70, 0.98, 0.32)
-        }
+        if hi { h.glow_line(ax, ay, bx, by, 3.2, 0.98, 0.82, 0.32, 0.90) }
+        else { h.glow_line(ax, ay, bx, by, 2.0, 0.38, 0.70, 0.98, 0.32) }
     }
 
-    // Active hyperspace fleet transits
     for tr in g.transits {
         let pa = g.planets[tr.info.from_idx]
         let pb = g.planets[tr.info.to_idx]
@@ -644,29 +741,20 @@ pub fn build_galactic_hud(
         h.holo_ring(tx, ty, 20.0, cr, cg, cb, 0.95)
     }
 
-    // Circular holographic planet rings + vector faction ownership emblems + clean labels
     for i in 0..g.planets.len() {
         let p = g.planets[i]
         let px = p.x * sw
         let py = 56.0 + p.y * (map_h - 62.0)
         let sel = i == g.selected_planet
         let conn = g.are_connected(g.selected_planet, i)
-        let (br, bg, bb): (f32, f32, f32) = if p.owner == g.side_a {
-            (0.42, 0.82, 1.0)
-        } else if p.owner == g.side_b {
-            (0.96, 0.34, 0.26)
-        } else {
-            (0.84, 0.86, 0.90)
-        }
+        let (br, bg, bb): (f32, f32, f32) = if p.owner == g.side_a { (0.42, 0.82, 1.0) } else if p.owner == g.side_b { (0.96, 0.34, 0.26) } else { (0.84, 0.86, 0.90) }
         let ring_d: f32 = if sel { 86.0 } else { 64.0 }
         h.holo_ring(px, py, ring_d, if sel { 0.98 } else { br }, if sel { 0.82 } else { bg }, if sel { 0.28 } else { bb }, if sel { 0.95 } else { 0.62 })
-        if sel {
-            h.holo_ring(px, py, ring_d + 14.0, 0.98, 0.82, 0.28, 0.34)
-        }
+        if sel { h.holo_ring(px, py, ring_d + 14.0, 0.98, 0.82, 0.28, 0.34) }
         if p.owner != .Neutral {
             h.faction_emblem(px + ring_d * 0.36, py - ring_d * 0.48, 16.0, p.owner, br, bg, bb, 0.92)
         }
-        h.text(px, py + ring_d * 0.5 + 4.0, 12.5, 1, 0.95, 0.97, 1.0, 1.0, p.name)
+        h.text(px, py + ring_d * 0.5 + 4.0, 12.0, 1, 0.95, 0.97, 1.0, 1.0, p.name)
         let a_n = p.fleet_a.len()
         let b_n = p.fleet_b.len()
         if a_n > 0 { h.text(px - 18.0, py - ring_d * 0.5 - 16.0, 11.0, 1, 0.48, 0.86, 1.0, 0.95, "${g.side_a.short_tag()} $a_n") }
@@ -674,39 +762,71 @@ pub fn build_galactic_hud(
         h.buttons.push(UiButton { x: px - 36.0, y: py - 36.0, w: 72.0, h: 72.0, action: .GalacticSelectPlanet(i) })
 
         let sp = g.planets[g.selected_planet]
-        let has_fleet = if g.player_faction == g.side_a { !sp.fleet_a.is_empty() } else { !sp.fleet_b.is_empty() }
-        if conn && has_fleet {
-            let lbl = if p.owner == g.player_faction { "MOVE" } else { "INVADE" }
-            h.button(px - 34.0, py + ring_d * 0.5 + 22.0, 68.0, 24.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+        let fleet_len = if g.player_faction == g.side_a { sp.fleet_a.len() } else { sp.fleet_b.len() }
+        if conn && fleet_len > 0 && g.pending_battle_planet.is_none() {
+            let lbl = if p.owner == g.player_faction { "ALL" } else { "INVADE" }
+            if fleet_len >= 2 {
+                h.button(px - 58.0, py + ring_d * 0.5 + 21.0, 56.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+                h.button(px + 2.0, py + ring_d * 0.5 + 21.0, 56.0, 22.0, "HALF", .GalacticLaunchHalfTo(i), false, false, mx, my)
+            } else {
+                h.button(px - 34.0, py + ring_d * 0.5 + 21.0, 68.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+            }
         }
     }
 
-    // Bottom Orbital Shipyard Dock with REAL 3D Ship Portrait Cards!
-    let py0 = sh - 170.0
-    h.panel(16.0, py0, sw - 32.0, 154.0, 0.018, 0.026, 0.044, 0.88, 1.0, 1.0, 1.0, 0.14)
+    // Bottom Orbital Shipyard Dock with Planet Strategic Bonus + 5 Fleet Cards + Gold Hero Card!
+    let py0 = sh - 178.0
+    h.panel(16.0, py0, sw - 32.0, 162.0, 0.018, 0.026, 0.044, 0.88, 1.0, 1.0, 1.0, 0.14)
     let cur = g.planets[g.selected_planet]
     h.rect(16.0, py0, sw - 32.0, 2.0, 0.96, 0.78, 0.26, 0.80)
-    h.text(32.0, py0 + 12.0, 17.5, 0, 0.97, 0.98, 1.0, 1.0, "${cur.name}   //   ${cur.owner.label()}")
+    h.text(32.0, py0 + 12.0, 17.0, 0, 0.97, 0.98, 1.0, 1.0, "${cur.name}   //   ${cur.owner.label()}")
+    h.text(sw - 34.0, py0 + 15.0, 12.0, 2, 0.98, 0.82, 0.30, 0.95, "PLANET BONUS: ${cur.bonus_desc}")
     let my_count = if g.player_faction == g.side_a { cur.fleet_a.len() } else { cur.fleet_b.len() }
     let en_count = if g.player_faction == g.side_a { cur.fleet_b.len() } else { cur.fleet_a.len() }
-    h.text(32.0, py0 + 36.0, 12.0, 0, 0.66, 0.72, 0.80, 1.0, "INCOME: +${cur.income} CR/DAY   |   ORBITAL STATION LV ${cur.station_level}/3   |   FRIENDLY: $my_count   |   HOSTILE: $en_count")
+    h.text(32.0, py0 + 36.0, 12.0, 0, 0.66, 0.72, 0.80, 1.0, "INCOME: +${cur.income} CR/DAY   |   STATION LV ${cur.station_level}/3   |   FRIENDLY: $my_count   |   HOSTILE: $en_count")
 
     if cur.owner == g.player_faction {
         let roster = faction_roster(g.player_faction)
         for idx in 0..5 {
             let kind = roster[idx]
             let spec = ship_spec(kind)
-            let bx = 32.0 + idx.to_f64().to_f32() * 144.0
+            let cost = g.ship_cost_for(g.player_faction, kind)
+            let bx = 32.0 + idx.to_f64().to_f32() * 134.0
             let locked = cur.station_level < spec.tech_req
-            let disabled = locked || creds < spec.cost
-            let sub = if locked { "LV ${spec.tech_req}" } else { "${spec.cost} CR" }
-            h.ship_card(bx, py0 + 58.0, 134.0, 84.0, kind, sub, .GalacticBuildShip(kind), false, disabled, mx, my)
+            let disabled = locked || creds < cost
+            let sub = if locked { "LV ${spec.tech_req}" } else { "$cost CR" }
+            h.ship_card(bx, py0 + 58.0, 124.0, 90.0, kind, sub, .GalacticBuildShip(kind), false, disabled, false, mx, my)
         }
+        // Slot 5: Build Faction Hero Flagship!
+        let hk = hero_kind_for(g.player_faction)
+        let hsp = ship_spec(hk)
+        let hcost = g.ship_cost_for(g.player_faction, hk)
+        let h_has = g.has_hero(g.player_faction)
+        let h_locked = cur.station_level < hsp.tech_req
+        let h_dis = h_has || h_locked || creds < hcost
+        let h_sub = if h_has { "DEPLOYED" } else if h_locked { "LV ${hsp.tech_req}" } else { "$hcost CR" }
+        h.ship_card(32.0 + 5.0 * 134.0, py0 + 58.0, 124.0, 90.0, hk, h_sub, .GalacticBuildShip(hk), false, h_dis, true, mx, my)
+
         let up_cost = tech_upgrade_cost(cur.station_level)
         let up_dis = cur.station_level >= 3 || creds < up_cost
-        h.button(32.0 + 5.0 * 144.0, py0 + 58.0, 178.0, 84.0, if cur.station_level >= 3 { "STATION MAX" } else { "UPGRADE LV${cur.station_level + 1} ($up_cost)" }, .GalacticUpgradeStation, false, up_dis, mx, my)
+        h.button(32.0 + 6.0 * 134.0, py0 + 58.0, 168.0, 90.0, if cur.station_level >= 3 { "STATION MAX" } else { "UPGRADE LV${cur.station_level + 1} ($up_cost)" }, .GalacticUpgradeStation, false, up_dis, mx, my)
     } else {
-        h.text(32.0, py0 + 82.0, 13.5, 0, 0.96, 0.78, 0.30, 1.0, "SELECT ONE OF YOUR WORLDS WITH A FLEET, THEN CLICK [INVADE] ON A CONNECTED HOSTILE PLANET.")
+        h.text(32.0, py0 + 82.0, 13.5, 0, 0.96, 0.78, 0.30, 1.0, "SELECT ONE OF YOUR WORLDS WITH A FLEET, THEN CLICK [INVADE] OR [HALF] ON A CONNECTED HOSTILE PLANET.")
+    }
+
+    // Pending Planetary Invasion Modal: Command 3D Space Battle OR Auto-Resolve!
+    if g.pending_battle_planet is .Some(pidx) {
+        let bp = g.planets[pidx]
+        let mw: f32 = 490.0
+        let mh: f32 = 220.0
+        let vx = (sw - mw) * 0.5
+        let vy = (sh - mh) * 0.5
+        h.panel(vx, vy, mw, mh, 0.018, 0.024, 0.042, 0.96, 0.98, 0.80, 0.28, 0.95)
+        h.text(sw * 0.5, vy + 26.0, 22.0, 1, 0.98, 0.82, 0.30, 1.0, "FLEET ENGAGEMENT: ${bp.name}")
+        h.text(sw * 0.5, vy + 62.0, 13.0, 1, 0.90, 0.94, 1.0, 1.0, "${g.side_a.short_tag()} FLEET: ${bp.fleet_a.len()} SHIPS   VS   ${g.side_b.short_tag()} FLEET: ${bp.fleet_b.len()} SHIPS")
+        h.text(sw * 0.5, vy + 86.0, 11.5, 1, 0.62, 0.70, 0.80, 1.0, "ORBITAL STATION LV ${bp.station_level}  //  BONUS: ${bp.bonus_desc}")
+        h.cta_button(vx + 28.0, vy + 132.0, 206.0, 48.0, "COMMAND 3D BATTLE", .GalacticCommandBattle, mx, my)
+        h.button(vx + 256.0, vy + 132.0, 206.0, 48.0, "AUTO-RESOLVE", .GalacticAutoResolve, false, false, mx, my)
     }
 
     if g.campaign_winner is .Some(win) {
