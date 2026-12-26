@@ -1,0 +1,29 @@
+namespace eaw
+
+test "camera raycast hits target at screen center" {
+    let cam = Camera {
+        target: Vec3.new(25.0, 0.0, -40.0)
+        yaw: 0.4
+        pitch: 0.75
+        distance: 180.0
+    }
+    let .Some(hit) = cam.screen_to_plane_y0(640.0, 360.0, 1280.0, 720.0) else {
+        assert false
+        return
+    }
+    assert abs_f32(hit.x - 25.0) < 0.5
+    assert abs_f32(hit.z + 40.0) < 0.5
+    assert abs_f32(hit.y) < 0.001
+}
+
+test "camera zoom and pitch clamping" {
+    let cam = Camera.default_battle()
+    cam.zoom(50.0)
+    assert cam.distance >= 45.0
+    cam.zoom(-500.0)
+    assert cam.distance <= 560.0
+    cam.orbit(0.0, 10.0)
+    assert cam.pitch <= 1.38
+    cam.orbit(0.0, -10.0)
+    assert cam.pitch >= 0.18
+}

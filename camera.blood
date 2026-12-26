@@ -1,0 +1,103 @@
+/// 3D RTS tactical camera + Empire at War Cinematic Camera mode.
+namespace eaw
+
+@derive(Copy)
+pub struct Camera {
+    pub target: Vec3 = Vec3.zero()
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.72
+    pub distance: f32 = 210.0
+    pub fov_y: f32 = 0.88
+    pub near: f32 = 1.0
+    pub far: f32 = 2200.0
+    pub cinematic: bool = false
+    pub cinematic_angle: f32 = 0.0
+    pub shake: f32 = 0.0
+}
+
+pub fn Camera.default_battle() -> Camera {
+    Camera {
+        target: Vec3.new(-110.0, 0.0, 0.0)
+        yaw: 0.0
+        pitch: 0.76
+        distance: 210.0
+        fov_y: 0.86
+        near: 1.0
+        far: 2200.0
+        cinematic: false
+        cinematic_angle: 0.0
+        shake: 0.0
+    }
+}
+
+pub fn Camera.eye(c: Camera) -> Vec3 {
+    let cp = cos_f32(c.pitch)
+    let sp = sin_f32(c.pitch)
+    let cy = cos_f32(c.yaw)
+    let sy = sin_f32(c.yaw)
+    let offset = Vec3.new(sy * cp * c.distance, sp * c.distance, cy * cp * c.distance)
+    c.target.add(offset)
+}
+
+pub fn Camera.view_proj(c: Camera, screen_w: f32, screen_h: f32) -> Mat4 {
+    let aspect = if screen_h > 1.0 { screen_w / screen_h } else { 1.6 }
+    let eye = c.eye()
+    let view = Mat4.look_at(eye, c.target, Vec3.new(0.0, 1.0, 0.0))
+    let proj = Mat4.perspective(c.fov_y, aspect, c.near, c.far)
+    proj.mul(view)
+}
+
+/// Pan the camera along its horizontal right/forward basis vectors, clamped to map bounds.
+pub fn Camera.pan(mut c: Camera, right_delta: f32, forward_delta: f32, map_limit: f32) {
+    let forward = Vec3.new(-sin_f32(c.yaw), 0.0, -cos_f32(c.yaw))
+    let right = Vec3.new(cos_f32(c.yaw), 0.0, -sin_f32(c.yaw))
+    let scale = c.distance * 0.85
+    c.target.x = clamp_f32(c.target.x + (right.x * right_delta + forward.x * forward_delta) * scale, -map_limit, map_limit)
+    c.target.z = clamp_f32(c.target.z + (right.z * right_delta + forward.z * forward_delta) * scale, -map_limit, map_limit)
+}
+
+pub fn Camera.orbit(mut c: Camera, dyaw: f32, dpitch: f32) {
+    c.yaw = wrap_angle(c.yaw + dyaw)
+    c.pitch = clamp_f32(c.pitch + dpitch, 0.18, 1.38)
+}
+
+pub fn Camera.zoom(mut c: Camera, scroll_delta: f32) {
+    c.distance = clamp_f32(c.distance * (1.0 - scroll_delta * 0.12), 45.0, 560.0)
+}
+
+/// Raycasts a screen pixel `(sx, sy)` onto the Y = 0 tactical battle plane.
+pub fn Camera.screen_to_plane_y0(c: Camera, sx: f32, sy: f32, screen_w: f32, screen_h: f32) -> Option<Vec3> {
+    if screen_w < 2.0 || screen_h < 2.0 { return .None }
+    let aspect = screen_w / screen_h
+    let ndc_x = (sx / screen_w) * 2.0 - 1.0
+    let ndc_y = 1.0 - (sy / screen_h) * 2.0
+    let tan_half = tan_f32(c.fov_y * 0.5)
+
+    let eye = c.eye()
+    let forward = c.target.sub(eye).norm()
+    let right = forward.cross(Vec3.new(0.0, 1.0, 0.0)).norm()
+    let up = right.cross(forward)
+
+    let dir = forward
+        .add(right.scale(ndc_x * aspect * tan_half))
+        .add(up.scale(ndc_y * tan_half))
+        .norm()
+
+    if abs_f32(dir.y) < 0.0005 { return .None }
+    let t = -eye.y / dir.y
+    if t <= 0.0 || t > 4000.0 { return .None }
+    .Some(eye.add(dir.scale(t)))
+}
+
+/// Updates cinematic camera orbit around a focal point when active.
+pub fn Camera.step_cinematic(mut c: Camera, dt: f32, focus: Vec3) {
+    if c.shake > 0.0 {
+        c.shake = std.f32.max(0.0, c.shake - dt * 2.2)
+    }
+    if !c.cinematic { return }
+    c.cinematic_angle = wrap_angle(c.cinematic_angle + dt * 0.24)
+    c.target = c.target.lerp(focus, clamp_f32(dt * 2.2, 0.0, 1.0))
+    c.yaw = c.cinematic_angle
+    c.pitch = 0.34 + 0.10 * sin_f32(c.cinematic_angle * 1.7)
+    c.distance = lerp_f32(c.distance, 110.0, clamp_f32(dt * 1.8, 0.0, 1.0))
+}
