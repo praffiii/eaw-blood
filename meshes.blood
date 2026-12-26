@@ -1,7 +1,15 @@
-/// Procedural 3D Star Wars ship, station, planet, asteroid, and shield mesh generator in pure Blood.
+/// High-detail procedural 3D Star Wars fleet, station, planet, ring, and asteroid meshes in pure Blood.
+/// Uses true angled geometry (splayed X-Wing S-foils, hexagonal TIE solar wings, beveled engine cowlings,
+/// 5-tier greebled Star Destroyer superstructure, sculpted Mon Calamari loft, exposed Nebulon-B trusses)
+/// paired with per-vertex emissive & material coding for Cook-Torrance PBR + HDR Bloom in Metal.
 namespace eaw
 
-/// Metal vertex layout: position (3), normal (3), base RGB color (3), emissive strength (1).
+/// Metal vertex layout (40 bytes): position (3), normal (3), base RGB color (3), emissive/material (1).
+/// emissive convention:
+///   >= 0.05 : HDR emissive intensity (engines, bridge windows, hangar glow, beacons -> blooms!)
+///   0.0     : Standard durasteel plated hull (tri-planar armor panels, seams, micro-bump, weathering)
+///  -1.0     : Dark recessed greeble / trench / solar panel (fine metallic grid + tiny trench lights)
+///  -2.0     : Glossy cockpit glass / painted squadron accent (low roughness, no panel seams)
 @repr(C) @derive(Copy)
 pub struct MeshVertex {
     pub px: f32
@@ -25,7 +33,12 @@ pub struct MeshRange {
 pub const MESH_PLANET: u32 = 13
 pub const MESH_SHIELD: u32 = 14
 pub const MESH_ROCK: u32 = 15
-pub const MESH_COUNT: u64 = 16
+pub const MESH_RING: u32 = 16
+pub const MESH_COUNT: u64 = 17
+
+priv const MAT_HULL: f32 = 0.0
+priv const MAT_GREEBLE: f32 = -1.0
+priv const MAT_GLASS: f32 = -2.0
 
 pub struct MeshLibrary {
     pub vertices: Vec<MeshVertex>
@@ -56,6 +69,18 @@ priv fn push_quad(mut verts: Vec<MeshVertex>, a: Vec3, b: Vec3, c: Vec3, d: Vec3
     push_tri(mut verts, a, c, d, r, g, bl, em)
 }
 
+priv fn rot_z(v: Vec3, a: f32) -> Vec3 {
+    let c = cos_f32(a)
+    let s = sin_f32(a)
+    Vec3.new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
+}
+
+priv fn rot_x(v: Vec3, a: f32) -> Vec3 {
+    let c = cos_f32(a)
+    let s = sin_f32(a)
+    Vec3.new(v.x, v.y * c - v.z * s, v.y * s + v.z * c)
+}
+
 /// Axis-aligned box centered at `center` with half-extents `half`.
 priv fn push_box(mut verts: Vec<MeshVertex>, center: Vec3, half: Vec3, r: f32, g: f32, bl: f32, em: f32) {
     let x0 = center.x - half.x
@@ -72,7 +97,6 @@ priv fn push_box(mut verts: Vec<MeshVertex>, center: Vec3, half: Vec3, r: f32, g
     let p101 = Vec3.new(x1, y0, z1)
     let p111 = Vec3.new(x1, y1, z1)
     let p011 = Vec3.new(x0, y1, z1)
-    // +Z front, -Z back, +Y top, -Y bottom, +X right, -X left
     push_quad(mut verts, p001, p101, p111, p011, r, g, bl, em)
     push_quad(mut verts, p100, p000, p010, p110, r, g, bl, em)
     push_quad(mut verts, p011, p111, p110, p010, r, g, bl, em)
@@ -81,7 +105,61 @@ priv fn push_box(mut verts: Vec<MeshVertex>, center: Vec3, half: Vec3, r: f32, g
     push_quad(mut verts, p000, p001, p011, p010, r, g, bl, em)
 }
 
-/// Triangular dagger wedge pointing along +Z from `z_back` to `z_front`.
+/// Box rotated around Z then translated to `center` (for angled X-Wing S-foils, swept wings, TIE struts).
+priv fn push_box_rot_z(
+    mut verts: Vec<MeshVertex>,
+    pivot: Vec3,
+    local_center: Vec3,
+    half: Vec3,
+    angle_z: f32,
+    r: f32, g: f32, bl: f32, em: f32,
+) {
+    let x0 = local_center.x - half.x
+    let x1 = local_center.x + half.x
+    let y0 = local_center.y - half.y
+    let y1 = local_center.y + half.y
+    let z0 = local_center.z - half.z
+    let z1 = local_center.z + half.z
+    let p000 = pivot.add(rot_z(Vec3.new(x0, y0, z0), angle_z))
+    let p100 = pivot.add(rot_z(Vec3.new(x1, y0, z0), angle_z))
+    let p110 = pivot.add(rot_z(Vec3.new(x1, y1, z0), angle_z))
+    let p010 = pivot.add(rot_z(Vec3.new(x0, y1, z0), angle_z))
+    let p001 = pivot.add(rot_z(Vec3.new(x0, y0, z1), angle_z))
+    let p101 = pivot.add(rot_z(Vec3.new(x1, y0, z1), angle_z))
+    let p111 = pivot.add(rot_z(Vec3.new(x1, y1, z1), angle_z))
+    let p011 = pivot.add(rot_z(Vec3.new(x0, y1, z1), angle_z))
+    push_quad(mut verts, p001, p101, p111, p011, r, g, bl, em)
+    push_quad(mut verts, p100, p000, p010, p110, r, g, bl, em)
+    push_quad(mut verts, p011, p111, p110, p010, r, g, bl, em)
+    push_quad(mut verts, p000, p100, p101, p001, r, g, bl, em)
+    push_quad(mut verts, p101, p100, p110, p111, r, g, bl, em)
+    push_quad(mut verts, p000, p001, p011, p010, r, g, bl, em)
+}
+
+/// Tapered prism (trapezoid box along Z) for sleek beveled hulls, bridge necks, and terraced decks.
+priv fn push_frustum_z(
+    mut verts: Vec<MeshVertex>,
+    z0: f32, y0_bot: f32, y0_top: f32, hw0_bot: f32, hw0_top: f32,
+    z1: f32, y1_bot: f32, y1_top: f32, hw1_bot: f32, hw1_top: f32,
+    r: f32, g: f32, bl: f32, em: f32,
+) {
+    let b0l = Vec3.new(-hw0_bot, y0_bot, z0)
+    let b0r = Vec3.new(hw0_bot, y0_bot, z0)
+    let t0l = Vec3.new(-hw0_top, y0_top, z0)
+    let t0r = Vec3.new(hw0_top, y0_top, z0)
+    let b1l = Vec3.new(-hw1_bot, y1_bot, z1)
+    let b1r = Vec3.new(hw1_bot, y1_bot, z1)
+    let t1l = Vec3.new(-hw1_top, y1_top, z1)
+    let t1r = Vec3.new(hw1_top, y1_top, z1)
+    push_quad(mut verts, t0l, t0r, t1r, t1l, r, g, bl, em) // top
+    push_quad(mut verts, b1l, b1r, b0r, b0l, r * 0.82, g * 0.82, bl * 0.85, em) // bottom
+    push_quad(mut verts, b0l, t0l, t1l, b1l, r * 0.90, g * 0.90, bl * 0.92, em) // left
+    push_quad(mut verts, t0r, b0r, b1r, t1r, r * 0.90, g * 0.90, bl * 0.92, em) // right
+    push_quad(mut verts, b1l, t1l, t1r, b1r, r * 0.94, g * 0.94, bl * 0.96, em) // front
+    push_quad(mut verts, b0r, t0r, t0l, b0l, r * 0.72, g * 0.72, bl * 0.76, em) // back
+}
+
+/// Triangular dagger wedge pointing along +Z with crisp upper/lower bevels and recessed rim edge.
 priv fn push_wedge(
     mut verts: Vec<MeshVertex>,
     y_base: f32,
@@ -98,24 +176,20 @@ priv fn push_wedge(
     let bl_p = Vec3.new(-half_w_back, y_base, z_back)
     let br_p = Vec3.new(half_w_back, y_base, z_back)
     let top_b = Vec3.new(0.0, y_ridge, z_back)
-    let top_f = Vec3.new(0.0, y_base + (y_ridge - y_base) * 0.15, z_front)
+    let top_f = Vec3.new(0.0, y_base + (y_ridge - y_base) * 0.14, z_front)
     let bot_b = Vec3.new(0.0, y_belly, z_back)
-    let bot_f = Vec3.new(0.0, y_base + (y_belly - y_base) * 0.15, z_front)
-    // Upper sloped hull panels
+    let bot_f = Vec3.new(0.0, y_base + (y_belly - y_base) * 0.14, z_front)
     push_quad(mut verts, bl_p, top_b, top_f, fl, r, g, bl, em)
     push_quad(mut verts, top_b, br_p, fr, top_f, r, g, bl, em)
-    // Lower sloped belly panels
-    push_quad(mut verts, fl, bot_f, bot_b, bl_p, r * 0.85, g * 0.85, bl * 0.88, em)
-    push_quad(mut verts, bot_f, fr, br_p, bot_b, r * 0.85, g * 0.85, bl * 0.88, em)
-    // Stern transom
-    push_tri(mut verts, bl_p, bot_b, top_b, r * 0.72, g * 0.72, bl * 0.75, em)
-    push_tri(mut verts, top_b, bot_b, br_p, r * 0.72, g * 0.72, bl * 0.75, em)
-    // Bow cap
-    push_tri(mut verts, fl, top_f, bot_f, r * 0.9, g * 0.9, bl * 0.92, em)
-    push_tri(mut verts, top_f, fr, bot_f, r * 0.9, g * 0.9, bl * 0.92, em)
+    push_quad(mut verts, fl, bot_f, bot_b, bl_p, r * 0.80, g * 0.80, bl * 0.84, em)
+    push_quad(mut verts, bot_f, fr, br_p, bot_b, r * 0.80, g * 0.80, bl * 0.84, em)
+    push_tri(mut verts, bl_p, bot_b, top_b, r * 0.65, g * 0.65, bl * 0.70, em)
+    push_tri(mut verts, top_b, bot_b, br_p, r * 0.65, g * 0.65, bl * 0.70, em)
+    push_tri(mut verts, fl, top_f, bot_f, r * 0.88, g * 0.88, bl * 0.90, em)
+    push_tri(mut verts, top_f, fr, bot_f, r * 0.88, g * 0.88, bl * 0.90, em)
 }
 
-/// Ellipsoid / sphere with smooth vertex normals (used for Mon Calamari, shield domes, planets, TIE cockpit).
+/// Ellipsoid / sphere with smooth vertex normals.
 priv fn push_ellipsoid(
     mut verts: Vec<MeshVertex>,
     center: Vec3,
@@ -165,11 +239,11 @@ priv fn push_ellipsoid(
     }
 }
 
-/// Cylinder along Z axis centered at `center` with radius `(rx, ry)` and half-length `hz`.
-priv fn push_cyl_z(
+/// Tapered cylinder/cone along Z axis (for detailed engine nozzles, gun barrels, fuselages).
+priv fn push_cone_z(
     mut verts: Vec<MeshVertex>,
     center: Vec3,
-    rx: f32, ry: f32, hz: f32,
+    r_back: f32, r_front: f32, hz: f32,
     segs: u64,
     r: f32, g: f32, bl: f32, em: f32,
 ) {
@@ -185,17 +259,35 @@ priv fn push_cyl_z(
         let s0 = sin_f32(a0)
         let c1 = cos_f32(a1)
         let s1 = sin_f32(a1)
-        let b0 = Vec3.new(center.x + c0 * rx, center.y + s0 * ry, z0)
-        let b1 = Vec3.new(center.x + c1 * rx, center.y + s1 * ry, z0)
-        let f0 = Vec3.new(center.x + c0 * rx, center.y + s0 * ry, z1)
-        let f1 = Vec3.new(center.x + c1 * rx, center.y + s1 * ry, z1)
+        let b0 = Vec3.new(center.x + c0 * r_back, center.y + s0 * r_back, z0)
+        let b1 = Vec3.new(center.x + c1 * r_back, center.y + s1 * r_back, z0)
+        let f0 = Vec3.new(center.x + c0 * r_front, center.y + s0 * r_front, z1)
+        let f1 = Vec3.new(center.x + c1 * r_front, center.y + s1 * r_front, z1)
         push_quad(mut verts, b0, b1, f1, f0, r, g, bl, em)
-        push_tri(mut verts, front_c, f0, f1, r * 0.92, g * 0.92, bl * 0.94, em)
-        push_tri(mut verts, back_c, b1, b0, r * 0.80, g * 0.80, bl * 0.82, em)
+        if r_front > 0.01 {
+            push_tri(mut verts, front_c, f0, f1, r * 0.92, g * 0.92, bl * 0.94, em)
+        }
+        if r_back > 0.01 {
+            push_tri(mut verts, back_c, b1, b0, r * 0.78, g * 0.78, bl * 0.80, em)
+        }
     }
 }
 
-/// Cylinder along Y axis (for Space Station rings/tiers).
+/// Recessed engine thruster assembly: dark metallic outer cowling bell + blazing HDR inner plasma core!
+priv fn push_thruster(
+    mut verts: Vec<MeshVertex>,
+    pos: Vec3,
+    rad: f32,
+    length: f32,
+    er: f32, eg: f32, eb: f32,
+) {
+    // Dark armored cowling bell
+    push_cone_z(mut verts, pos, rad * 1.15, rad * 0.88, length * 0.5, 12, 0.24, 0.26, 0.30, MAT_GREEBLE)
+    // Bright HDR plasma core glowing inside the nozzle
+    push_cone_z(mut verts, Vec3.new(pos.x, pos.y, pos.z - length * 0.28), rad * 0.76, rad * 0.65, length * 0.32, 10, er, eg, eb, 4.2)
+}
+
+/// Cylinder along Y axis (for stations and turret bases).
 priv fn push_cyl_y(
     mut verts: Vec<MeshVertex>,
     center: Vec3,
@@ -221,278 +313,440 @@ priv fn push_cyl_y(
         let t1 = Vec3.new(center.x + c1 * rad, y1, center.z + s1 * rad)
         push_quad(mut verts, b0, t0, t1, b1, r, g, bl, em)
         push_tri(mut verts, top_c, t1, t0, r * 1.04, g * 1.04, bl * 1.06, em)
-        push_tri(mut verts, bot_c, b0, b1, r * 0.78, g * 0.78, bl * 0.80, em)
+        push_tri(mut verts, bot_c, b0, b1, r * 0.76, g * 0.76, bl * 0.78, em)
     }
 }
 
-/// 0: Imperial Star Destroyer (ISD-I / ISD-II)
+/// Real hexagonal TIE solar wing panel in the YZ plane at `x_pos` with dark solar cells and metallic frame!
+priv fn push_tie_hex_wing(
+    mut verts: Vec<MeshVertex>,
+    x_pos: f32,
+    hy: f32,
+    hz: f32,
+    bend: f32, // 0 for flat TIE Fighter, >0 for bent TIE Bomber wings
+) {
+    let sign: f32 = if x_pos < 0.0 { -1.0 } else { 1.0 }
+    let x_tip = x_pos - sign * bend
+    // 6-vertex hexagon profile in YZ: top-front, mid-front, bot-front, bot-back, mid-back, top-back
+    let p0 = Vec3.new(x_tip, hy, hz * 0.56)
+    let p1 = Vec3.new(x_pos, 0.0, hz)
+    let p2 = Vec3.new(x_tip, -hy, hz * 0.56)
+    let p3 = Vec3.new(x_tip, -hy, -hz * 0.56)
+    let p4 = Vec3.new(x_pos, 0.0, -hz)
+    let p5 = Vec3.new(x_tip, hy, -hz * 0.56)
+    let c_out = Vec3.new(x_pos + sign * 0.09, 0.0, 0.0)
+    let c_in = Vec3.new(x_pos - sign * 0.09, 0.0, 0.0)
+    let pts: [Vec3; 6] = [p0, p1, p2, p3, p4, p5]
+    let d_off = Vec3.new(sign * 0.09, 0.0, 0.0)
+    for i in 0..6 {
+        let j = (i + 1) % 6
+        let a = pts[i]
+        let b = pts[j]
+        // Dark photovoltaic solar panels (both faces)
+        push_tri(mut verts, c_out, a.add(d_off), b.add(d_off), 0.09, 0.11, 0.16, MAT_GREEBLE)
+        push_tri(mut verts, c_in, b.sub(d_off), a.sub(d_off), 0.09, 0.11, 0.16, MAT_GREEBLE)
+        // Metallic outer hexagonal rim bevel
+        push_quad(mut verts, a.sub(d_off), a.add(d_off), b.add(d_off), b.sub(d_off), 0.72, 0.76, 0.82, MAT_HULL)
+        // Radial light-grey structural spokes from hub to each corner
+        let spoke_mid = c_out.lerp(a.add(d_off), 0.5)
+        let dir = a.sub(Vec3.new(x_pos, 0.0, 0.0)).norm()
+        let perp = Vec3.new(0.0, -dir.z, dir.y).scale(0.08)
+        push_quad(mut verts, c_out.sub(perp), c_out.add(perp), a.add(d_off).add(perp), a.add(d_off).sub(perp), 0.70, 0.74, 0.80, MAT_HULL)
+        let _ = spoke_mid
+    }
+    // Central hub cap
+    push_box(mut verts, Vec3.new(x_pos, 0.0, 0.0), Vec3.new(0.18, 0.34, 0.34), 0.68, 0.72, 0.78, MAT_HULL)
+}
+
+/// 0: Imperial Star Destroyer (ISD-II) — ILM studio-model inspired terraced dagger hull with greebles!
 priv fn build_star_destroyer(mut v: Vec<MeshVertex>) {
-    // Main dagger hull
-    push_wedge(mut v, 0.0, 3.2, -2.8, -18.5, 22.5, 13.8, 0.7, 0.76, 0.78, 0.82, 0.0)
-    // Recessed dark side hull trench accent
-    push_box(mut v, Vec3.new(0.0, 0.0, -5.0), Vec3.new(8.2, 0.5, 11.5), 0.34, 0.36, 0.40, 0.0)
-    // Tiered armored command superstructure
-    push_wedge(mut v, 2.3, 4.4, 2.1, -15.5, 7.0, 7.6, 1.4, 0.82, 0.84, 0.88, 0.0)
-    push_wedge(mut v, 4.1, 5.4, 3.9, -14.2, -1.5, 4.8, 1.4, 0.86, 0.88, 0.91, 0.0)
-    // Tall command tower neck
-    push_box(mut v, Vec3.new(0.0, 6.7, -10.8), Vec3.new(1.5, 2.2, 1.8), 0.72, 0.74, 0.78, 0.0)
-    // Iconic T-shaped command bridge
-    push_box(mut v, Vec3.new(0.0, 9.0, -10.4), Vec3.new(4.9, 1.1, 1.5), 0.84, 0.86, 0.90, 0.0)
-    // Glowing bridge viewport strip
-    push_box(mut v, Vec3.new(0.0, 9.0, -8.85), Vec3.new(2.8, 0.25, 0.15), 0.85, 0.95, 1.0, 1.4)
-    // Twin iconic spherical deflector shield generator domes on top of bridge!
-    push_ellipsoid(mut v, Vec3.new(-2.4, 10.7, -10.4), Vec3.new(1.15, 1.15, 1.15), 10, 6, 0.88, 0.90, 0.94, 0.08)
-    push_ellipsoid(mut v, Vec3.new(2.4, 10.7, -10.4), Vec3.new(1.15, 1.15, 1.15), 10, 6, 0.88, 0.90, 0.94, 0.08)
-    // Communications tractor spire between domes
-    push_box(mut v, Vec3.new(0.0, 11.4, -10.4), Vec3.new(0.3, 1.4, 0.3), 0.75, 0.77, 0.80, 0.0)
-    // Ventral solar ionization reactor bulb
-    push_ellipsoid(mut v, Vec3.new(0.0, -2.5, -5.0), Vec3.new(2.6, 1.6, 2.6), 10, 6, 0.62, 0.65, 0.70, 0.0)
-    // Turbolaser battery blisters (left & right)
-    push_box(mut v, Vec3.new(-5.8, 2.6, 3.0), Vec3.new(1.1, 0.7, 3.5), 0.68, 0.70, 0.75, 0.0)
-    push_box(mut v, Vec3.new(5.8, 2.6, 3.0), Vec3.new(1.1, 0.7, 3.5), 0.68, 0.70, 0.75, 0.0)
-    // Three giant glowing cyan-blue main ion thrusters + 4 secondary thrusters
-    push_cyl_z(mut v, Vec3.new(0.0, 0.4, -19.0), 2.1, 2.1, 0.9, 10, 0.35, 0.82, 1.0, 2.2)
-    push_cyl_z(mut v, Vec3.new(-5.2, 0.2, -18.9), 1.9, 1.9, 0.9, 10, 0.35, 0.82, 1.0, 2.2)
-    push_cyl_z(mut v, Vec3.new(5.2, 0.2, -18.9), 1.9, 1.9, 0.9, 10, 0.35, 0.82, 1.0, 2.2)
-    push_cyl_z(mut v, Vec3.new(-2.8, 1.5, -18.7), 0.9, 0.9, 0.7, 8, 0.40, 0.85, 1.0, 1.8)
-    push_cyl_z(mut v, Vec3.new(2.8, 1.5, -18.7), 0.9, 0.9, 0.7, 8, 0.40, 0.85, 1.0, 1.8)
+    // Upper armored dagger hull + lower armored hull separated by iconic dark recessed rim trench!
+    push_wedge(mut v, 0.45, 3.3, 0.35, -18.5, 23.0, 14.2, 0.65, 0.78, 0.80, 0.84, MAT_HULL)
+    push_wedge(mut v, -0.45, -0.35, -2.9, -18.5, 22.8, 13.9, 0.60, 0.68, 0.71, 0.76, MAT_HULL)
+    // Iconic dark mechanical recessed rim trench between upper & lower hull + glowing trench bays
+    push_wedge(mut v, 0.0, 0.48, -0.48, -18.2, 22.2, 13.0, 0.50, 0.22, 0.24, 0.28, MAT_GREEBLE)
+    // Glowing white/cyan trench docking strip lights along both sides
+    for k in 0..5 {
+        let f = k.to_f64().to_f32()
+        let z = -14.0 + f * 6.5
+        let hw = 11.4 - f * 1.9
+        push_box(mut v, Vec3.new(-hw, 0.0, z), Vec3.new(0.35, 0.22, 1.2), 0.92, 0.96, 1.0, 2.2)
+        push_box(mut v, Vec3.new(hw, 0.0, z), Vec3.new(0.35, 0.22, 1.2), 0.92, 0.96, 1.0, 2.2)
+    }
+
+    // 4-tier terraced command superstructure (stepped armored decks with dark window bands!)
+    push_frustum_z(mut v, -16.8, 2.2, 3.8, 8.6, 7.8, 9.2, 1.5, 2.5, 2.4, 2.0, 0.80, 0.82, 0.86, MAT_HULL)
+    push_frustum_z(mut v, -16.0, 3.6, 4.9, 6.4, 5.8, 3.5, 2.4, 3.3, 2.0, 1.7, 0.83, 0.85, 0.89, MAT_HULL)
+    push_frustum_z(mut v, -15.2, 4.7, 5.8, 4.6, 4.1, -2.5, 3.3, 4.1, 1.7, 1.4, 0.85, 0.87, 0.91, MAT_HULL)
+    // Dorsal mechanical spine & recessed greeble deck boxes
+    push_box(mut v, Vec3.new(0.0, 3.2, 11.5), Vec3.new(1.2, 0.45, 5.5), 0.56, 0.59, 0.64, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(0.0, 5.9, -9.5), Vec3.new(3.2, 0.5, 4.2), 0.62, 0.65, 0.70, MAT_GREEBLE)
+
+    // 8 Octuple heavy turbolaser barbette turrets flanking the superstructure!
+    for t in 0..4 {
+        let tf = t.to_f64().to_f32()
+        let tz = -11.5 + tf * 4.2
+        let tx = 6.2 - tf * 0.65
+        let ty = 3.2 - tf * 0.22
+        push_box(mut v, Vec3.new(-tx, ty, tz), Vec3.new(0.95, 0.62, 0.95), 0.66, 0.69, 0.74, MAT_GREEBLE)
+        push_box(mut v, Vec3.new(tx, ty, tz), Vec3.new(0.95, 0.62, 0.95), 0.66, 0.69, 0.74, MAT_GREEBLE)
+    }
+
+    // Swept beveled bridge tower neck
+    push_frustum_z(mut v, -13.6, 5.5, 8.6, 2.1, 1.5, -10.2, 5.5, 8.6, 1.8, 1.3, 0.76, 0.79, 0.84, MAT_HULL)
+    // Rear bridge mechanical fin & cooling vents
+    push_box(mut v, Vec3.new(0.0, 7.2, -13.9), Vec3.new(0.9, 1.8, 0.7), 0.34, 0.37, 0.42, MAT_GREEBLE)
+    // Iconic wide beveled T-shaped command bridge
+    push_frustum_z(mut v, -13.0, 8.5, 10.2, 5.4, 4.8, -9.8, 8.6, 10.0, 4.8, 4.2, 0.84, 0.86, 0.90, MAT_HULL)
+    // Blazing command bridge viewport window strip + deck lights
+    push_box(mut v, Vec3.new(0.0, 9.25, -9.70), Vec3.new(3.4, 0.26, 0.14), 1.0, 0.95, 0.82, 3.0)
+    push_box(mut v, Vec3.new(-2.4, 5.2, -2.5), Vec3.new(0.18, 0.22, 4.8), 1.0, 0.94, 0.78, 2.2)
+    push_box(mut v, Vec3.new(2.4, 5.2, -2.5), Vec3.new(0.18, 0.22, 4.8), 1.0, 0.94, 0.78, 2.2)
+
+    // Twin iconic geodesic deflector shield generator domes + tractor targeting tower between them
+    push_cyl_y(mut v, Vec3.new(-2.5, 10.4, -11.4), 0.65, 0.45, 8, 0.56, 0.60, 0.66, MAT_GREEBLE)
+    push_cyl_y(mut v, Vec3.new(2.5, 10.4, -11.4), 0.65, 0.45, 8, 0.56, 0.60, 0.66, MAT_GREEBLE)
+    push_ellipsoid(mut v, Vec3.new(-2.5, 11.45, -11.4), Vec3.new(1.18, 1.18, 1.18), 12, 8, 0.86, 0.89, 0.94, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(2.5, 11.45, -11.4), Vec3.new(1.18, 1.18, 1.18), 12, 8, 0.86, 0.89, 0.94, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 11.6, -11.4), Vec3.new(0.28, 1.6, 0.28), 0.72, 0.75, 0.80, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(0.0, 12.6, -11.4), Vec3.new(1.25, 0.18, 0.22), 0.76, 0.79, 0.84, MAT_GREEBLE)
+
+    // Ventral solar ionization reactor bulb + glowing main hangar bay
+    push_ellipsoid(mut v, Vec3.new(0.0, -2.6, -6.5), Vec3.new(2.9, 1.7, 2.9), 12, 8, 0.64, 0.67, 0.72, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, -1.9, 3.2), Vec3.new(2.2, 0.55, 3.4), 0.14, 0.16, 0.20, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(0.0, -2.25, 3.2), Vec3.new(1.6, 0.12, 2.6), 0.55, 0.90, 1.0, 2.4)
+
+    // Stern recessed dark engine bay + 3 giant + 4 secondary ion thruster bells!
+    push_box(mut v, Vec3.new(0.0, 0.1, -18.4), Vec3.new(9.5, 1.9, 0.7), 0.20, 0.22, 0.26, MAT_GREEBLE)
+    push_thruster(mut v, Vec3.new(0.0, 0.3, -19.2), 2.1, 1.8, 0.35, 0.86, 1.0)
+    push_thruster(mut v, Vec3.new(-5.4, 0.1, -19.1), 1.9, 1.8, 0.35, 0.86, 1.0)
+    push_thruster(mut v, Vec3.new(5.4, 0.1, -19.1), 1.9, 1.8, 0.35, 0.86, 1.0)
+    push_thruster(mut v, Vec3.new(-2.8, 1.5, -18.9), 0.92, 1.2, 0.45, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(2.8, 1.5, -18.9), 0.92, 1.2, 0.45, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(-2.8, -1.2, -18.9), 0.85, 1.2, 0.45, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(2.8, -1.2, -18.9), 0.85, 1.2, 0.45, 0.90, 1.0)
 }
 
-/// 1: Victory-class Star Destroyer (compact wedge + side wing fins)
+/// 1: Victory-class Star Destroyer (angled atmospheric wing fins, terraced tower, triple thrusters)
 priv fn build_victory_cruiser(mut v: Vec<MeshVertex>) {
-    push_wedge(mut v, 0.0, 2.2, -1.9, -12.0, 14.5, 8.6, 0.6, 0.72, 0.75, 0.80, 0.0)
-    push_wedge(mut v, 1.7, 3.2, 1.6, -10.2, 4.5, 4.8, 1.1, 0.80, 0.82, 0.86, 0.0)
-    // Distinctive Victory side atmospheric wing fins
-    push_box(mut v, Vec3.new(-8.6, 0.2, -7.2), Vec3.new(2.2, 0.35, 3.2), 0.65, 0.68, 0.72, 0.0)
-    push_box(mut v, Vec3.new(8.6, 0.2, -7.2), Vec3.new(2.2, 0.35, 3.2), 0.65, 0.68, 0.72, 0.0)
-    // Command bridge & domes
-    push_box(mut v, Vec3.new(0.0, 4.5, -6.5), Vec3.new(1.1, 1.5, 1.2), 0.68, 0.70, 0.74, 0.0)
-    push_box(mut v, Vec3.new(0.0, 6.0, -6.3), Vec3.new(3.2, 0.8, 1.1), 0.82, 0.84, 0.88, 0.0)
-    push_ellipsoid(mut v, Vec3.new(-1.5, 7.1, -6.3), Vec3.new(0.75, 0.75, 0.75), 8, 5, 0.86, 0.88, 0.92, 0.08)
-    push_ellipsoid(mut v, Vec3.new(1.5, 7.1, -6.3), Vec3.new(0.75, 0.75, 0.75), 8, 5, 0.86, 0.88, 0.92, 0.08)
-    // Engines
-    push_cyl_z(mut v, Vec3.new(-2.8, 0.1, -12.4), 1.3, 1.3, 0.7, 8, 0.35, 0.82, 1.0, 2.0)
-    push_cyl_z(mut v, Vec3.new(2.8, 0.1, -12.4), 1.3, 1.3, 0.7, 8, 0.35, 0.82, 1.0, 2.0)
-    push_cyl_z(mut v, Vec3.new(0.0, 0.4, -12.4), 1.2, 1.2, 0.7, 8, 0.35, 0.82, 1.0, 2.0)
+    push_wedge(mut v, 0.3, 2.2, 0.2, -12.2, 15.0, 8.8, 0.55, 0.74, 0.77, 0.82, MAT_HULL)
+    push_wedge(mut v, -0.3, -0.2, -2.0, -12.2, 14.8, 8.5, 0.50, 0.64, 0.67, 0.72, MAT_HULL)
+    push_wedge(mut v, 0.0, 0.32, -0.32, -12.0, 14.4, 8.0, 0.42, 0.20, 0.22, 0.26, MAT_GREEBLE)
+    // Terraced superstructure
+    push_frustum_z(mut v, -10.8, 1.8, 3.3, 5.2, 4.5, 5.2, 1.1, 2.0, 1.6, 1.2, 0.80, 0.83, 0.87, MAT_HULL)
+    push_frustum_z(mut v, -9.8, 3.1, 4.2, 3.5, 3.0, -1.5, 2.1, 2.9, 1.2, 0.9, 0.84, 0.86, 0.90, MAT_HULL)
+    // Iconic angled Victory side stabilizer wings
+    push_box_rot_z(mut v, Vec3.new(-7.4, 0.2, -7.4), Vec3.new(-2.0, 0.0, 0.0), Vec3.new(2.3, 0.22, 3.4), 0.28, 0.68, 0.71, 0.76, MAT_HULL)
+    push_box_rot_z(mut v, Vec3.new(7.4, 0.2, -7.4), Vec3.new(2.0, 0.0, 0.0), Vec3.new(2.3, 0.22, 3.4), -0.28, 0.68, 0.71, 0.76, MAT_HULL)
+    // Bridge tower + shield globes
+    push_frustum_z(mut v, -8.4, 4.0, 6.2, 1.4, 1.0, -6.2, 4.0, 6.2, 1.2, 0.9, 0.74, 0.77, 0.82, MAT_HULL)
+    push_frustum_z(mut v, -8.2, 6.0, 7.2, 3.6, 3.1, -6.0, 6.0, 7.1, 3.2, 2.8, 0.84, 0.86, 0.90, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 6.6, -5.94), Vec3.new(2.1, 0.20, 0.10), 1.0, 0.95, 0.80, 2.8)
+    push_ellipsoid(mut v, Vec3.new(-1.6, 7.9, -7.1), Vec3.new(0.76, 0.76, 0.76), 10, 6, 0.86, 0.89, 0.94, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(1.6, 7.9, -7.1), Vec3.new(0.76, 0.76, 0.76), 10, 6, 0.86, 0.89, 0.94, MAT_HULL)
+    // Recessed thruster bells
+    push_thruster(mut v, Vec3.new(0.0, 0.3, -12.6), 1.35, 1.4, 0.35, 0.86, 1.0)
+    push_thruster(mut v, Vec3.new(-3.2, 0.1, -12.6), 1.25, 1.4, 0.35, 0.86, 1.0)
+    push_thruster(mut v, Vec3.new(3.2, 0.1, -12.6), 1.25, 1.4, 0.35, 0.86, 1.0)
 }
 
-/// 2: Tartan Patrol Cruiser (anti-fighter Imperial corvette)
+/// 2: Tartan Patrol Cruiser (sleek twin-boom anti-fighter Imperial corvette)
 priv fn build_tartan_cruiser(mut v: Vec<MeshVertex>) {
-    // Sleek central hull & twin forward prongs
-    push_box(mut v, Vec3.new(0.0, 0.0, -2.5), Vec3.new(2.2, 1.1, 4.2), 0.62, 0.65, 0.70, 0.0)
-    push_box(mut v, Vec3.new(-1.4, 0.0, 3.6), Vec3.new(0.65, 0.75, 3.6), 0.70, 0.73, 0.78, 0.0)
-    push_box(mut v, Vec3.new(1.4, 0.0, 3.6), Vec3.new(0.65, 0.75, 3.6), 0.70, 0.73, 0.78, 0.0)
-    // Bridge module & anti-fighter laser pods
-    push_box(mut v, Vec3.new(0.0, 1.4, -2.2), Vec3.new(1.3, 0.6, 1.8), 0.78, 0.80, 0.84, 0.0)
-    push_box(mut v, Vec3.new(-2.8, 0.0, -1.8), Vec3.new(0.8, 0.6, 1.5), 0.50, 0.54, 0.60, 0.0)
-    push_box(mut v, Vec3.new(2.8, 0.0, -1.8), Vec3.new(0.8, 0.6, 1.5), 0.50, 0.54, 0.60, 0.0)
-    // Glowing cyan ion engines
-    push_cyl_z(mut v, Vec3.new(-1.1, 0.0, -7.0), 0.8, 0.8, 0.5, 8, 0.35, 0.85, 1.0, 2.1)
-    push_cyl_z(mut v, Vec3.new(1.1, 0.0, -7.0), 0.8, 0.8, 0.5, 8, 0.35, 0.85, 1.0, 2.1)
+    push_frustum_z(mut v, -6.8, -1.1, 1.2, 2.8, 2.4, 1.8, -0.9, 1.0, 2.2, 1.8, 0.64, 0.68, 0.74, MAT_HULL)
+    // Twin forward laser-cannon booms
+    push_frustum_z(mut v, 0.8, -0.6, 0.7, 0.95, 0.75, 7.6, -0.35, 0.45, 0.55, 0.40, 0.72, 0.75, 0.80, MAT_HULL)
+    push_box(mut v, Vec3.new(-1.6, 0.0, 3.8), Vec3.new(0.62, 0.58, 3.6), 0.70, 0.74, 0.80, MAT_HULL)
+    push_box(mut v, Vec3.new(1.6, 0.0, 3.8), Vec3.new(0.62, 0.58, 3.6), 0.70, 0.74, 0.80, MAT_HULL)
+    // Recessed central dark sensor trench + raised armored bridge
+    push_box(mut v, Vec3.new(0.0, 0.0, 3.5), Vec3.new(0.85, 0.42, 3.2), 0.24, 0.26, 0.30, MAT_GREEBLE)
+    push_frustum_z(mut v, -4.6, 1.1, 2.1, 1.5, 1.1, -1.0, 1.1, 1.9, 1.3, 0.9, 0.80, 0.83, 0.88, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 1.6, -0.95), Vec3.new(0.75, 0.18, 0.08), 0.85, 0.96, 1.0, 2.6)
+    // Side quad-laser sponsons
+    push_box(mut v, Vec3.new(-3.1, 0.0, -2.0), Vec3.new(0.85, 0.55, 1.8), 0.48, 0.52, 0.58, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(3.1, 0.0, -2.0), Vec3.new(0.85, 0.55, 1.8), 0.48, 0.52, 0.58, MAT_GREEBLE)
+    push_thruster(mut v, Vec3.new(-1.3, 0.0, -7.2), 0.95, 1.1, 0.35, 0.88, 1.0)
+    push_thruster(mut v, Vec3.new(1.3, 0.0, -7.2), 0.95, 1.1, 0.35, 0.88, 1.0)
 }
 
-/// 3: TIE Fighter (iconic ball cockpit + hexagonal solar wings)
+/// 3: TIE Fighter (sculpted ball cockpit, dark octagonal viewport, REAL hexagonal solar wings!)
 priv fn build_tie_fighter(mut v: Vec<MeshVertex>) {
     // Central cockpit pod
-    push_ellipsoid(mut v, Vec3.zero(), Vec3.new(0.85, 0.85, 0.90), 8, 6, 0.72, 0.76, 0.82, 0.0)
-    // Front dark viewport
-    push_box(mut v, Vec3.new(0.0, 0.0, 0.82), Vec3.new(0.42, 0.42, 0.14), 0.12, 0.14, 0.18, 0.0)
-    // Rear glowing twin-ion dots
-    push_box(mut v, Vec3.new(-0.22, 0.0, -0.88), Vec3.new(0.12, 0.12, 0.10), 0.45, 0.95, 1.0, 2.2)
-    push_box(mut v, Vec3.new(0.22, 0.0, -0.88), Vec3.new(0.12, 0.12, 0.10), 0.45, 0.95, 1.0, 2.2)
-    // Wing struts
-    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(2.1, 0.22, 0.30), 0.68, 0.72, 0.76, 0.0)
-    // Left & Right solar wing panels (dark interior + grey frame)
-    push_box(mut v, Vec3.new(-2.15, 0.0, 0.0), Vec3.new(0.14, 2.2, 1.8), 0.14, 0.16, 0.22, 0.0)
-    push_box(mut v, Vec3.new(2.15, 0.0, 0.0), Vec3.new(0.14, 2.2, 1.8), 0.14, 0.16, 0.22, 0.0)
-    // Light grey strut frames on wings
-    push_box(mut v, Vec3.new(-2.15, 0.0, 0.0), Vec3.new(0.18, 2.32, 0.22), 0.74, 0.78, 0.84, 0.0)
-    push_box(mut v, Vec3.new(2.15, 0.0, 0.0), Vec3.new(0.18, 2.32, 0.22), 0.74, 0.78, 0.84, 0.0)
-    push_box(mut v, Vec3.new(-2.15, 0.0, 0.0), Vec3.new(0.18, 0.22, 1.92), 0.74, 0.78, 0.84, 0.0)
-    push_box(mut v, Vec3.new(2.15, 0.0, 0.0), Vec3.new(0.18, 0.22, 1.92), 0.74, 0.78, 0.84, 0.0)
+    push_ellipsoid(mut v, Vec3.zero(), Vec3.new(0.88, 0.88, 0.92), 12, 8, 0.68, 0.73, 0.80, MAT_HULL)
+    // Glossy dark front octagonal viewport + metallic spider frame
+    push_cone_z(mut v, Vec3.new(0.0, 0.0, 0.72), 0.52, 0.38, 0.24, 8, 0.06, 0.09, 0.14, MAT_GLASS)
+    // Chin laser cannons
+    push_cone_z(mut v, Vec3.new(-0.22, -0.46, 0.85), 0.07, 0.05, 0.30, 6, 0.35, 0.38, 0.42, MAT_GREEBLE)
+    push_cone_z(mut v, Vec3.new(0.22, -0.46, 0.85), 0.07, 0.05, 0.30, 6, 0.35, 0.38, 0.42, MAT_GREEBLE)
+    // Rear twin-ion engine vents
+    push_box(mut v, Vec3.new(-0.24, 0.0, -0.90), Vec3.new(0.14, 0.14, 0.12), 0.40, 0.92, 1.0, 4.0)
+    push_box(mut v, Vec3.new(0.24, 0.0, -0.90), Vec3.new(0.14, 0.14, 0.12), 0.40, 0.92, 1.0, 4.0)
+    // Tapered wing pylons
+    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(2.15, 0.26, 0.34), 0.64, 0.68, 0.74, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(1.50, 0.34, 0.44), 0.44, 0.48, 0.54, MAT_GREEBLE)
+    // True hexagonal solar wings!
+    push_tie_hex_wing(mut v, -2.18, 2.35, 2.05, 0.0)
+    push_tie_hex_wing(mut v, 2.18, 2.35, 2.05, 0.0)
 }
 
-/// 4: TIE Bomber (twin cylindrical pods + bent wings)
+/// 4: TIE Bomber (twin beveled cylindrical pods + bent hexagonal solar wings!)
 priv fn build_tie_bomber(mut v: Vec<MeshVertex>) {
-    // Twin parallel fuselage pods (cockpit + torpedo bay)
-    push_cyl_z(mut v, Vec3.new(-0.85, 0.0, 0.0), 0.72, 0.72, 1.55, 8, 0.68, 0.72, 0.78, 0.0)
-    push_cyl_z(mut v, Vec3.new(0.85, 0.0, 0.0), 0.72, 0.72, 1.55, 8, 0.68, 0.72, 0.78, 0.0)
-    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(2.7, 0.25, 0.55), 0.62, 0.66, 0.72, 0.0)
-    // Solar wings
-    push_box(mut v, Vec3.new(-2.75, 0.0, 0.0), Vec3.new(0.16, 1.9, 2.2), 0.14, 0.16, 0.22, 0.0)
-    push_box(mut v, Vec3.new(2.75, 0.0, 0.0), Vec3.new(0.16, 1.9, 2.2), 0.14, 0.16, 0.22, 0.0)
-    push_box(mut v, Vec3.new(-2.75, 0.0, 0.0), Vec3.new(0.20, 2.02, 0.26), 0.72, 0.76, 0.82, 0.0)
-    push_box(mut v, Vec3.new(2.75, 0.0, 0.0), Vec3.new(0.20, 2.02, 0.26), 0.72, 0.76, 0.82, 0.0)
-    // Glowing ion exhausts
-    push_box(mut v, Vec3.new(-0.85, 0.0, -1.62), Vec3.new(0.32, 0.32, 0.12), 0.35, 0.90, 1.0, 2.0)
-    push_box(mut v, Vec3.new(0.85, 0.0, -1.62), Vec3.new(0.32, 0.32, 0.12), 0.35, 0.90, 1.0, 2.0)
+    push_cone_z(mut v, Vec3.new(-0.88, 0.0, 0.0), 0.74, 0.66, 1.65, 10, 0.64, 0.69, 0.76, MAT_HULL)
+    push_cone_z(mut v, Vec3.new(0.88, 0.0, 0.0), 0.74, 0.66, 1.65, 10, 0.64, 0.69, 0.76, MAT_HULL)
+    push_cone_z(mut v, Vec3.new(0.88, 0.0, 1.55), 0.46, 0.34, 0.22, 8, 0.06, 0.09, 0.14, MAT_GLASS)
+    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(2.75, 0.28, 0.62), 0.56, 0.60, 0.68, MAT_GREEBLE)
+    // Bent hexagonal interceptor-style wings
+    push_tie_hex_wing(mut v, -2.85, 2.1, 2.45, 0.55)
+    push_tie_hex_wing(mut v, 2.85, 2.1, 2.45, 0.55)
+    push_thruster(mut v, Vec3.new(-0.88, 0.0, -1.72), 0.42, 0.45, 0.38, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(0.88, 0.0, -1.72), 0.42, 0.45, 0.38, 0.90, 1.0)
 }
 
-/// 5: Imperial Space Station (octagonal armored orbital fortress)
+/// 5: Imperial Space Station (Golans/Orbital Fortress with armored docking spires & reactor core)
 priv fn build_imperial_station(mut v: Vec<MeshVertex>) {
-    // Central octagonal citadel
-    push_cyl_y(mut v, Vec3.new(0.0, 0.0, 0.0), 14.0, 4.0, 8, 0.58, 0.62, 0.68, 0.0)
-    push_cyl_y(mut v, Vec3.new(0.0, 5.2, 0.0), 8.5, 2.6, 8, 0.70, 0.73, 0.78, 0.0)
-    push_cyl_y(mut v, Vec3.new(0.0, 9.2, 0.0), 4.2, 2.2, 8, 0.78, 0.80, 0.85, 0.0)
-    // Top sensor spire + shield globe
-    push_box(mut v, Vec3.new(0.0, 13.0, 0.0), Vec3.new(0.8, 3.0, 0.8), 0.75, 0.78, 0.82, 0.0)
-    push_ellipsoid(mut v, Vec3.new(0.0, 11.2, 0.0), Vec3.new(2.2, 2.2, 2.2), 10, 6, 0.45, 0.82, 1.0, 0.8)
-    // Four massive docking & turbolaser arms
-    push_box(mut v, Vec3.new(0.0, 0.5, 0.0), Vec3.new(24.0, 2.0, 3.2), 0.64, 0.68, 0.74, 0.0)
-    push_box(mut v, Vec3.new(0.0, 0.5, 0.0), Vec3.new(3.2, 2.0, 24.0), 0.64, 0.68, 0.74, 0.0)
-    // Glowing hangar bays at arm tips
-    push_box(mut v, Vec3.new(24.1, 0.5, 0.0), Vec3.new(0.4, 1.2, 2.2), 0.35, 0.85, 1.0, 1.8)
-    push_box(mut v, Vec3.new(-24.1, 0.5, 0.0), Vec3.new(0.4, 1.2, 2.2), 0.35, 0.85, 1.0, 1.8)
-    push_box(mut v, Vec3.new(0.0, 0.5, 24.1), Vec3.new(2.2, 1.2, 0.4), 0.35, 0.85, 1.0, 1.8)
-    push_box(mut v, Vec3.new(0.0, 0.5, -24.1), Vec3.new(2.2, 1.2, 0.4), 0.35, 0.85, 1.0, 1.8)
-    // Ventral glowing reactor core
-    push_cyl_y(mut v, Vec3.new(0.0, -5.5, 0.0), 6.0, 2.0, 8, 0.45, 0.50, 0.58, 0.0)
-    push_ellipsoid(mut v, Vec3.new(0.0, -7.5, 0.0), Vec3.new(3.2, 2.2, 3.2), 8, 6, 0.35, 0.85, 1.0, 1.6)
+    // Stepped octagonal core citadel
+    push_cyl_y(mut v, Vec3.new(0.0, 0.0, 0.0), 14.5, 3.8, 12, 0.56, 0.60, 0.66, MAT_HULL)
+    push_cyl_y(mut v, Vec3.new(0.0, 0.0, 0.0), 15.0, 1.0, 12, 0.22, 0.25, 0.30, MAT_GREEBLE)
+    push_cyl_y(mut v, Vec3.new(0.0, 5.2, 0.0), 9.2, 2.6, 12, 0.68, 0.72, 0.78, MAT_HULL)
+    push_cyl_y(mut v, Vec3.new(0.0, 9.2, 0.0), 4.8, 2.2, 10, 0.78, 0.81, 0.86, MAT_HULL)
+    // Glowing command deck ring
+    push_cyl_y(mut v, Vec3.new(0.0, 9.5, 0.0), 4.95, 0.35, 10, 1.0, 0.95, 0.82, 2.6)
+    // Spire & glowing shield generator array
+    push_box(mut v, Vec3.new(0.0, 13.8, 0.0), Vec3.new(0.75, 3.6, 0.75), 0.68, 0.72, 0.78, MAT_GREEBLE)
+    push_ellipsoid(mut v, Vec3.new(0.0, 11.8, 0.0), Vec3.new(2.2, 2.2, 2.2), 12, 8, 0.45, 0.88, 1.0, 2.4)
+    // 4 heavy armored docking/turbolaser arms with recessed glowing hangars
+    push_box(mut v, Vec3.new(0.0, 0.5, 0.0), Vec3.new(25.0, 2.0, 3.4), 0.62, 0.66, 0.72, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 0.5, 0.0), Vec3.new(3.4, 2.0, 25.0), 0.62, 0.66, 0.72, MAT_HULL)
+    push_box(mut v, Vec3.new(25.1, 0.5, 0.0), Vec3.new(0.4, 1.1, 2.3), 0.38, 0.88, 1.0, 3.2)
+    push_box(mut v, Vec3.new(-25.1, 0.5, 0.0), Vec3.new(0.4, 1.1, 2.3), 0.38, 0.88, 1.0, 3.2)
+    push_box(mut v, Vec3.new(0.0, 0.5, 25.1), Vec3.new(2.3, 1.1, 0.4), 0.38, 0.88, 1.0, 3.2)
+    push_box(mut v, Vec3.new(0.0, 0.5, -25.1), Vec3.new(2.3, 1.1, 0.4), 0.38, 0.88, 1.0, 3.2)
+    // Ventral hypermatter reactor core
+    push_cyl_y(mut v, Vec3.new(0.0, -5.5, 0.0), 6.5, 2.2, 10, 0.36, 0.40, 0.46, MAT_GREEBLE)
+    push_ellipsoid(mut v, Vec3.new(0.0, -7.8, 0.0), Vec3.new(3.4, 2.4, 3.4), 10, 6, 0.35, 0.88, 1.0, 3.4)
 }
 
-/// 6: Mon Calamari MC80 Cruiser (organic sleek curved Rebel flagship)
+/// 6: Mon Calamari MC80 Cruiser (Home One / Liberty sculpted organic armor ribs + warm window strips)
 priv fn build_mon_calamari(mut v: Vec<MeshVertex>) {
-    // Main organic elongated hull
-    push_ellipsoid(mut v, Vec3.new(0.0, 0.0, 1.0), Vec3.new(7.4, 3.8, 19.5), 14, 8, 0.76, 0.74, 0.70, 0.0)
-    // Side organic wing pods (Home One / Liberty style)
-    push_ellipsoid(mut v, Vec3.new(-7.6, -0.3, -2.5), Vec3.new(4.2, 1.9, 10.5), 10, 6, 0.72, 0.70, 0.66, 0.0)
-    push_ellipsoid(mut v, Vec3.new(7.6, -0.3, -2.5), Vec3.new(4.2, 1.9, 10.5), 10, 6, 0.72, 0.70, 0.66, 0.0)
-    // Characteristic hull sensor/shield blisters
-    push_ellipsoid(mut v, Vec3.new(0.0, 3.6, 2.0), Vec3.new(3.4, 1.6, 6.2), 10, 6, 0.82, 0.80, 0.76, 0.0)
-    push_ellipsoid(mut v, Vec3.new(0.0, 2.4, -7.5), Vec3.new(2.8, 1.8, 4.5), 10, 6, 0.80, 0.78, 0.74, 0.0)
-    push_ellipsoid(mut v, Vec3.new(-4.8, 1.4, 5.5), Vec3.new(1.8, 1.2, 3.8), 8, 5, 0.78, 0.76, 0.72, 0.0)
-    push_ellipsoid(mut v, Vec3.new(4.8, 1.4, 5.5), Vec3.new(1.8, 1.2, 3.8), 8, 5, 0.78, 0.76, 0.72, 0.0)
-    // Rebel warm gold/blue lit command windows along flanks
-    push_box(mut v, Vec3.new(0.0, 3.7, 7.6), Vec3.new(1.6, 0.3, 0.5), 0.95, 0.82, 0.55, 1.4)
-    // Bright blue/cyan Calamari engine clusters
-    push_cyl_z(mut v, Vec3.new(0.0, 0.2, -17.8), 2.3, 1.9, 1.0, 10, 0.35, 0.88, 1.0, 2.2)
-    push_cyl_z(mut v, Vec3.new(-5.2, -0.2, -14.8), 1.8, 1.5, 1.0, 10, 0.35, 0.88, 1.0, 2.1)
-    push_cyl_z(mut v, Vec3.new(5.2, -0.2, -14.8), 1.8, 1.5, 1.0, 10, 0.35, 0.88, 1.0, 2.1)
-    push_cyl_z(mut v, Vec3.new(-8.2, -0.3, -12.0), 1.2, 1.0, 0.8, 8, 0.35, 0.88, 1.0, 1.9)
-    push_cyl_z(mut v, Vec3.new(8.2, -0.3, -12.0), 1.2, 1.0, 0.8, 8, 0.35, 0.88, 1.0, 1.9)
+    // Primary sculpted hull + recessed structural spine
+    push_ellipsoid(mut v, Vec3.new(0.0, 0.0, 1.0), Vec3.new(7.4, 3.9, 20.0), 18, 10, 0.76, 0.73, 0.68, MAT_HULL)
+    // Side organic wing nacelles (Liberty-class)
+    push_ellipsoid(mut v, Vec3.new(-8.2, -0.3, -2.0), Vec3.new(4.6, 1.8, 11.2), 14, 8, 0.72, 0.69, 0.64, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(8.2, -0.3, -2.0), Vec3.new(4.6, 1.8, 11.2), 14, 8, 0.72, 0.69, 0.64, MAT_HULL)
+    // Dorsal & ventral sculpted sensor/command pods
+    push_ellipsoid(mut v, Vec3.new(0.0, 3.7, 2.2), Vec3.new(3.4, 1.7, 6.8), 14, 8, 0.82, 0.79, 0.74, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(0.0, 2.6, -7.8), Vec3.new(3.0, 1.9, 4.8), 12, 8, 0.80, 0.77, 0.72, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(-5.2, 1.5, 5.5), Vec3.new(2.0, 1.3, 4.2), 10, 6, 0.78, 0.75, 0.70, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(5.2, 1.5, 5.5), Vec3.new(2.0, 1.3, 4.2), 10, 6, 0.78, 0.75, 0.70, MAT_HULL)
+    push_ellipsoid(mut v, Vec3.new(0.0, -3.2, -1.0), Vec3.new(3.6, 1.6, 9.0), 12, 6, 0.66, 0.63, 0.59, MAT_HULL)
+    // Recessed dark armored hangar bays & glowing warm golden-white viewport ribbons!
+    push_box(mut v, Vec3.new(0.0, 3.8, 8.6), Vec3.new(1.8, 0.30, 0.45), 1.0, 0.88, 0.62, 2.8)
+    push_box(mut v, Vec3.new(-7.4, 0.6, 2.5), Vec3.new(0.28, 0.24, 5.5), 1.0, 0.86, 0.58, 2.4)
+    push_box(mut v, Vec3.new(7.4, 0.6, 2.5), Vec3.new(0.28, 0.24, 5.5), 1.0, 0.86, 0.58, 2.4)
+    push_box(mut v, Vec3.new(0.0, -2.6, 5.5), Vec3.new(2.4, 0.65, 2.8), 0.35, 0.86, 1.0, 2.4)
+    // Five recessed Calamari ion engine pods with blazing cyan-blue plasma rings!
+    push_thruster(mut v, Vec3.new(0.0, 0.2, -18.5), 2.35, 2.2, 0.35, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(-5.2, -0.2, -15.4), 1.85, 2.0, 0.35, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(5.2, -0.2, -15.4), 1.85, 2.0, 0.35, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(-8.6, -0.3, -12.6), 1.30, 1.6, 0.35, 0.90, 1.0)
+    push_thruster(mut v, Vec3.new(8.6, -0.3, -12.6), 1.30, 1.6, 0.35, 0.90, 1.0)
 }
 
-/// 7: Nebulon-B Escort Frigate (iconic axe-head bow + thin spine + aft engine block)
+/// 7: Nebulon-B Escort Frigate (beveled axe-head prow, exposed structural truss spine, aft thruster cluster)
 priv fn build_nebulon_frigate(mut v: Vec<MeshVertex>) {
-    // Bulky forward command axe-head
-    push_box(mut v, Vec3.new(0.0, 0.8, 7.8), Vec3.new(3.6, 2.4, 5.2), 0.78, 0.76, 0.72, 0.0)
-    push_box(mut v, Vec3.new(0.0, -2.5, 6.2), Vec3.new(2.0, 2.5, 2.6), 0.70, 0.68, 0.64, 0.0)
-    // Red Rebel insignia stripes
-    push_box(mut v, Vec3.new(0.0, 3.25, 7.8), Vec3.new(1.4, 0.15, 3.8), 0.78, 0.22, 0.20, 0.0)
-    // Iconic thin connecting structural spine
-    push_box(mut v, Vec3.new(0.0, 0.4, -1.5), Vec3.new(0.85, 0.9, 6.2), 0.56, 0.56, 0.58, 0.0)
-    // Aft engine block
-    push_box(mut v, Vec3.new(0.0, 0.5, -9.8), Vec3.new(3.2, 2.2, 3.4), 0.72, 0.71, 0.68, 0.0)
-    // Glowing orange/cyan engine thrusters
-    push_cyl_z(mut v, Vec3.new(-1.6, 0.8, -13.4), 1.0, 1.0, 0.6, 8, 1.0, 0.62, 0.25, 2.1)
-    push_cyl_z(mut v, Vec3.new(1.6, 0.8, -13.4), 1.0, 1.0, 0.6, 8, 1.0, 0.62, 0.25, 2.1)
-    push_cyl_z(mut v, Vec3.new(0.0, -0.6, -13.4), 1.1, 0.9, 0.6, 8, 1.0, 0.62, 0.25, 2.1)
-}
-
-/// 8: Corellian Corvette CR90 (Tantive IV hammerhead bow + 11-thruster block)
-priv fn build_corellian_corvette(mut v: Vec<MeshVertex>) {
-    // Iconic wide hammerhead bow
-    push_box(mut v, Vec3.new(0.0, 0.0, 6.2), Vec3.new(3.2, 1.3, 1.6), 0.86, 0.85, 0.82, 0.0)
-    // Diplomatic red stripe on bow & mid-hull
-    push_box(mut v, Vec3.new(0.0, 1.34, 6.2), Vec3.new(2.4, 0.12, 0.7), 0.76, 0.18, 0.18, 0.0)
-    // Cylindrical midsection
-    push_cyl_z(mut v, Vec3.new(0.0, 0.0, 0.4), 1.45, 1.25, 4.8, 10, 0.84, 0.83, 0.80, 0.0)
-    // Dorsal/ventral anti-fighter laser turrets
-    push_box(mut v, Vec3.new(0.0, 1.5, 1.2), Vec3.new(0.8, 0.45, 1.2), 0.76, 0.20, 0.20, 0.0)
-    // Massive flared rear engine block
-    push_box(mut v, Vec3.new(0.0, 0.0, -5.6), Vec3.new(3.1, 1.8, 1.8), 0.76, 0.75, 0.73, 0.0)
-    // Bright glowing Corellian ion thruster bank
-    push_box(mut v, Vec3.new(0.0, 0.0, -7.5), Vec3.new(2.6, 1.3, 0.35), 1.0, 0.65, 0.28, 2.2)
-}
-
-/// 9: X-Wing Starfighter (pointed white fuselage + 4 splayed S-foils + red engines)
-priv fn build_xwing(mut v: Vec<MeshVertex>) {
-    // Sleek tapered fuselage
-    push_wedge(mut v, 0.0, 0.45, -0.35, -1.6, 2.6, 0.55, 0.14, 0.88, 0.88, 0.86, 0.0)
-    // Dark cockpit canopy & R2 droid dome
-    push_box(mut v, Vec3.new(0.0, 0.42, 0.1), Vec3.new(0.28, 0.22, 0.75), 0.15, 0.20, 0.26, 0.0)
-    push_ellipsoid(mut v, Vec3.new(0.0, 0.48, -0.85), Vec3.new(0.20, 0.20, 0.20), 6, 4, 0.22, 0.45, 0.88, 0.2)
-    // Four splayed X-foils (approximated with angled upper/lower wing boxes + red stripes)
-    push_box(mut v, Vec3.new(-1.35, 0.52, -0.85), Vec3.new(1.15, 0.10, 0.55), 0.86, 0.86, 0.84, 0.0)
-    push_box(mut v, Vec3.new(1.35, 0.52, -0.85), Vec3.new(1.15, 0.10, 0.55), 0.86, 0.86, 0.84, 0.0)
-    push_box(mut v, Vec3.new(-1.35, -0.52, -0.85), Vec3.new(1.15, 0.10, 0.55), 0.86, 0.86, 0.84, 0.0)
-    push_box(mut v, Vec3.new(1.35, -0.52, -0.85), Vec3.new(1.15, 0.10, 0.55), 0.86, 0.86, 0.84, 0.0)
-    // Red squadron wing markings
-    push_box(mut v, Vec3.new(-1.7, 0.56, -0.85), Vec3.new(0.45, 0.08, 0.42), 0.85, 0.18, 0.16, 0.0)
-    push_box(mut v, Vec3.new(1.7, 0.56, -0.85), Vec3.new(0.45, 0.08, 0.42), 0.85, 0.18, 0.16, 0.0)
-    // Wingtip laser cannons
-    push_box(mut v, Vec3.new(-2.45, 0.52, 0.1), Vec3.new(0.08, 0.08, 1.15), 0.72, 0.72, 0.75, 0.0)
-    push_box(mut v, Vec3.new(2.45, 0.52, 0.1), Vec3.new(0.08, 0.08, 1.15), 0.72, 0.72, 0.75, 0.0)
-    push_box(mut v, Vec3.new(-2.45, -0.52, 0.1), Vec3.new(0.08, 0.08, 1.15), 0.72, 0.72, 0.75, 0.0)
-    push_box(mut v, Vec3.new(2.45, -0.52, 0.1), Vec3.new(0.08, 0.08, 1.15), 0.72, 0.72, 0.75, 0.0)
-    // Four glowing pink-orange rear engines
-    push_box(mut v, Vec3.new(-0.72, 0.42, -1.70), Vec3.new(0.20, 0.20, 0.25), 1.0, 0.35, 0.45, 2.3)
-    push_box(mut v, Vec3.new(0.72, 0.42, -1.70), Vec3.new(0.20, 0.20, 0.25), 1.0, 0.35, 0.45, 2.3)
-    push_box(mut v, Vec3.new(-0.72, -0.42, -1.70), Vec3.new(0.20, 0.20, 0.25), 1.0, 0.35, 0.45, 2.3)
-    push_box(mut v, Vec3.new(0.72, -0.42, -1.70), Vec3.new(0.20, 0.20, 0.25), 1.0, 0.35, 0.45, 2.3)
-}
-
-/// 10: Y-Wing Bomber (front cockpit + twin long engine nacelles + Gold Squadron yellow)
-priv fn build_ywing(mut v: Vec<MeshVertex>) {
-    // Forward cockpit head + Gold Squadron yellow trim
-    push_box(mut v, Vec3.new(0.0, 0.0, 1.45), Vec3.new(0.75, 0.45, 1.35), 0.86, 0.85, 0.80, 0.0)
-    push_box(mut v, Vec3.new(0.0, 0.48, 1.45), Vec3.new(0.55, 0.08, 0.85), 0.90, 0.72, 0.18, 0.0)
-    push_box(mut v, Vec3.new(0.0, 0.38, 1.95), Vec3.new(0.32, 0.20, 0.55), 0.15, 0.18, 0.24, 0.0)
-    // Center cross-strut
-    push_box(mut v, Vec3.new(0.0, 0.0, 0.15), Vec3.new(1.85, 0.25, 0.45), 0.64, 0.64, 0.66, 0.0)
-    // Twin iconic long rear ion engine nacelles
-    push_cyl_z(mut v, Vec3.new(-1.55, 0.0, -0.95), 0.45, 0.45, 1.85, 8, 0.76, 0.75, 0.72, 0.0)
-    push_cyl_z(mut v, Vec3.new(1.55, 0.0, -0.95), 0.45, 0.45, 1.85, 8, 0.76, 0.75, 0.72, 0.0)
-    // Glowing orange thrusters
-    push_cyl_z(mut v, Vec3.new(-1.55, 0.0, -2.85), 0.34, 0.34, 0.20, 8, 1.0, 0.58, 0.22, 2.2)
-    push_cyl_z(mut v, Vec3.new(1.55, 0.0, -2.85), 0.34, 0.34, 0.20, 8, 1.0, 0.58, 0.22, 2.2)
-}
-
-/// 11: Rebel Space Station (orbital ring shipyard with radial arms)
-priv fn build_rebel_station(mut v: Vec<MeshVertex>) {
-    // Central dome & spire
-    push_ellipsoid(mut v, Vec3.new(0.0, 1.5, 0.0), Vec3.new(10.5, 6.5, 10.5), 14, 8, 0.80, 0.78, 0.73, 0.0)
-    push_cyl_y(mut v, Vec3.new(0.0, -3.5, 0.0), 7.5, 3.0, 12, 0.68, 0.66, 0.64, 0.0)
-    // Outer ring segments (built from 8 perimeter pods + 4 radial spokes)
-    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(22.0, 1.6, 2.8), 0.74, 0.72, 0.68, 0.0)
-    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(2.8, 1.6, 22.0), 0.74, 0.72, 0.68, 0.0)
-    for i in 0..8 {
-        let ang = (i.to_f64().to_f32() / 8.0) * TAU
-        let px = cos_f32(ang) * 20.0
-        let pz = sin_f32(ang) * 20.0
-        push_box(mut v, Vec3.new(px, 0.0, pz), Vec3.new(3.4, 2.2, 3.4), 0.78, 0.76, 0.72, 0.0)
-        // Warm Rebel hangar lights
-        push_box(mut v, Vec3.new(px, 0.0, pz), Vec3.new(3.6, 0.6, 1.4), 1.0, 0.68, 0.25, 1.5)
+    // Sculpted forward command axe-head
+    push_frustum_z(mut v, 2.6, -1.2, 3.2, 3.4, 2.8, 13.2, -0.6, 2.6, 2.4, 1.4, 0.78, 0.76, 0.71, MAT_HULL)
+    push_frustum_z(mut v, 3.2, -5.2, -1.0, 1.8, 2.4, 8.6, -4.6, -0.8, 1.4, 2.0, 0.70, 0.68, 0.64, MAT_HULL)
+    // Glossy Rebel crimson insignia stripes + warm bridge window
+    push_box(mut v, Vec3.new(0.0, 3.05, 7.6), Vec3.new(1.3, 0.14, 4.2), 0.78, 0.18, 0.16, MAT_GLASS)
+    push_box(mut v, Vec3.new(0.0, 1.6, 13.0), Vec3.new(1.2, 0.28, 0.15), 1.0, 0.88, 0.60, 2.8)
+    // Iconic exposed structural truss spine with cross-ribs & sensor dish!
+    push_box(mut v, Vec3.new(0.0, 0.4, -2.0), Vec3.new(0.75, 0.85, 6.2), 0.40, 0.42, 0.46, MAT_GREEBLE)
+    for r_i in 0..4 {
+        let rz = -6.2 + r_i.to_f64().to_f32() * 2.6
+        push_box(mut v, Vec3.new(0.0, 0.4, rz), Vec3.new(1.35, 1.35, 0.45), 0.62, 0.62, 0.60, MAT_HULL)
     }
-    // Red Alliance crest & top glowing shield beacon
-    push_ellipsoid(mut v, Vec3.new(0.0, 9.2, 0.0), Vec3.new(2.4, 2.4, 2.4), 10, 6, 0.35, 0.85, 1.0, 0.9)
+    // Aft armored engine housing + 7 glowing orange-amber Rebel thrusters
+    push_frustum_z(mut v, -13.2, -1.8, 2.8, 3.4, 2.9, -7.2, -1.4, 2.4, 2.6, 2.2, 0.74, 0.72, 0.68, MAT_HULL)
+    push_thruster(mut v, Vec3.new(-1.8, 1.0, -13.6), 1.05, 1.3, 1.0, 0.64, 0.24)
+    push_thruster(mut v, Vec3.new(1.8, 1.0, -13.6), 1.05, 1.3, 1.0, 0.64, 0.24)
+    push_thruster(mut v, Vec3.new(-1.4, -0.8, -13.6), 0.95, 1.3, 1.0, 0.64, 0.24)
+    push_thruster(mut v, Vec3.new(1.4, -0.8, -13.6), 0.95, 1.3, 1.0, 0.64, 0.24)
+    push_thruster(mut v, Vec3.new(0.0, 0.2, -13.7), 1.10, 1.4, 1.0, 0.72, 0.30)
 }
 
-/// 12: Mining Asteroid Facility (rock + industrial extractor + beacon)
+/// 8: Corellian Corvette CR90 (sculpted Tantive IV hammerhead, docking rings, 11-thruster engine block!)
+priv fn build_corellian_corvette(mut v: Vec<MeshVertex>) {
+    // Iconic tapered hammerhead bow
+    push_frustum_z(mut v, 4.6, -1.3, 1.3, 3.3, 3.0, 7.8, -1.0, 1.0, 3.4, 2.9, 0.86, 0.84, 0.80, MAT_HULL)
+    // Glossy red diplomatic hull markings + cockpit viewport
+    push_box(mut v, Vec3.new(0.0, 1.32, 6.2), Vec3.new(2.5, 0.12, 0.85), 0.78, 0.16, 0.16, MAT_GLASS)
+    push_box(mut v, Vec3.new(0.0, 0.2, 7.85), Vec3.new(1.8, 0.30, 0.12), 0.96, 0.92, 0.75, 2.6)
+    // Cylindrical midsection + circular escape pod/docking collars
+    push_cone_z(mut v, Vec3.new(0.0, 0.0, 0.2), 1.50, 1.42, 4.7, 12, 0.84, 0.82, 0.78, MAT_HULL)
+    push_cone_z(mut v, Vec3.new(0.0, 0.0, 2.2), 1.78, 1.78, 0.45, 12, 0.76, 0.18, 0.18, MAT_GLASS)
+    push_cone_z(mut v, Vec3.new(0.0, 0.0, -2.0), 1.78, 1.78, 0.45, 12, 0.68, 0.68, 0.70, MAT_GREEBLE)
+    // Dorsal & ventral twin anti-fighter turrets
+    push_cyl_y(mut v, Vec3.new(0.0, 1.6, 0.8), 0.85, 0.42, 8, 0.78, 0.18, 0.18, MAT_GLASS)
+    push_cyl_y(mut v, Vec3.new(0.0, -1.6, 0.8), 0.85, 0.42, 8, 0.78, 0.18, 0.18, MAT_GLASS)
+    // Flared rear engine superstructure + iconic multi-thruster cluster!
+    push_frustum_z(mut v, -7.2, -1.8, 1.8, 3.3, 3.1, -4.0, -1.5, 1.5, 2.3, 2.1, 0.76, 0.75, 0.72, MAT_HULL)
+    for row in 0..2 {
+        let ry = if row == 0 { 0.72 } else { -0.72 }
+        for col in 0..4 {
+            let rx = -2.1 + col.to_f64().to_f32() * 1.4
+            push_thruster(mut v, Vec3.new(rx, ry, -7.4), 0.56, 0.9, 1.0, 0.66, 0.28)
+        }
+    }
+}
+
+/// 9: X-Wing Starfighter (REAL 26-degree splayed S-foils, tapered nose, glass canopy, 4 plasma engines!)
+priv fn build_xwing(mut v: Vec<MeshVertex>) {
+    // Sleek tapered nose & fuselage
+    push_frustum_z(mut v, -1.75, -0.44, 0.46, 0.56, 0.48, 2.75, -0.16, 0.16, 0.18, 0.14, 0.88, 0.87, 0.84, MAT_HULL)
+    // Glossy dark cockpit canopy + blue R2 astromech dome
+    push_frustum_z(mut v, -0.65, 0.36, 0.72, 0.34, 0.24, 0.85, 0.26, 0.48, 0.24, 0.14, 0.08, 0.12, 0.18, MAT_GLASS)
+    push_ellipsoid(mut v, Vec3.new(0.0, 0.50, -0.95), Vec3.new(0.22, 0.22, 0.22), 8, 6, 0.20, 0.46, 0.92, MAT_GLASS)
+    // Four TRUE 26-degree splayed S-foils (rotated around Z from fuselage pivot!)
+    let splay: f32 = 0.44
+    // Upper-right & lower-right wings
+    push_box_rot_z(mut v, Vec3.new(0.45, 0.10, -0.82), Vec3.new(1.15, 0.0, 0.0), Vec3.new(1.18, 0.07, 0.54), splay, 0.87, 0.86, 0.83, MAT_HULL)
+    push_box_rot_z(mut v, Vec3.new(0.45, -0.10, -0.82), Vec3.new(1.15, 0.0, 0.0), Vec3.new(1.18, 0.07, 0.54), -splay, 0.87, 0.86, 0.83, MAT_HULL)
+    // Upper-left & lower-left wings
+    push_box_rot_z(mut v, Vec3.new(-0.45, 0.10, -0.82), Vec3.new(-1.15, 0.0, 0.0), Vec3.new(1.18, 0.07, 0.54), -splay, 0.87, 0.86, 0.83, MAT_HULL)
+    push_box_rot_z(mut v, Vec3.new(-0.45, -0.10, -0.82), Vec3.new(-1.15, 0.0, 0.0), Vec3.new(1.18, 0.07, 0.54), splay, 0.87, 0.86, 0.83, MAT_HULL)
+    // Red Five squadron wing stripes
+    push_box_rot_z(mut v, Vec3.new(0.45, 0.14, -0.82), Vec3.new(1.45, 0.05, 0.0), Vec3.new(0.42, 0.05, 0.42), splay, 0.86, 0.16, 0.14, MAT_GLASS)
+    push_box_rot_z(mut v, Vec3.new(-0.45, 0.14, -0.82), Vec3.new(-1.45, 0.05, 0.0), Vec3.new(0.42, 0.05, 0.42), -splay, 0.86, 0.16, 0.14, MAT_GLASS)
+    // Wingtip laser cannons (positioned cleanly at splayed tips!)
+    let tx: f32 = 0.45 + 2.30 * cos_f32(splay)
+    let ty: f32 = 0.10 + 2.30 * sin_f32(splay)
+    push_cone_z(mut v, Vec3.new(tx, ty, 0.25), 0.08, 0.05, 1.25, 6, 0.72, 0.74, 0.78, MAT_GREEBLE)
+    push_cone_z(mut v, Vec3.new(-tx, ty, 0.25), 0.08, 0.05, 1.25, 6, 0.72, 0.74, 0.78, MAT_GREEBLE)
+    push_cone_z(mut v, Vec3.new(tx, -ty, 0.25), 0.08, 0.05, 1.25, 6, 0.72, 0.74, 0.78, MAT_GREEBLE)
+    push_cone_z(mut v, Vec3.new(-tx, -ty, 0.25), 0.08, 0.05, 1.25, 6, 0.72, 0.74, 0.78, MAT_GREEBLE)
+    // Four iconic cylindrical engine nacelles with blazing pink-orange plasma cores!
+    push_thruster(mut v, Vec3.new(0.74, 0.44, -1.65), 0.28, 0.95, 1.0, 0.34, 0.48)
+    push_thruster(mut v, Vec3.new(-0.74, 0.44, -1.65), 0.28, 0.95, 1.0, 0.34, 0.48)
+    push_thruster(mut v, Vec3.new(0.74, -0.44, -1.65), 0.28, 0.95, 1.0, 0.34, 0.48)
+    push_thruster(mut v, Vec3.new(-0.74, -0.44, -1.65), 0.28, 0.95, 1.0, 0.34, 0.48)
+}
+
+/// 10: Y-Wing Bomber (sculpted Gold Squadron nose, ion turret, exposed pipework, twin long nacelles!)
+priv fn build_ywing(mut v: Vec<MeshVertex>) {
+    push_frustum_z(mut v, 0.15, -0.42, 0.46, 0.82, 0.70, 2.85, -0.22, 0.26, 0.56, 0.44, 0.86, 0.84, 0.79, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 0.46, 1.45), Vec3.new(0.48, 0.08, 0.92), 0.92, 0.72, 0.16, MAT_GLASS)
+    push_frustum_z(mut v, 1.35, 0.32, 0.62, 0.36, 0.26, 2.35, 0.22, 0.42, 0.28, 0.18, 0.08, 0.12, 0.18, MAT_GLASS)
+    // Dorsal ion bubble turret + cross-wing spar
+    push_ellipsoid(mut v, Vec3.new(0.0, 0.62, 0.95), Vec3.new(0.28, 0.22, 0.28), 8, 6, 0.74, 0.74, 0.76, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(0.0, 0.0, 0.15), Vec3.new(1.88, 0.26, 0.48), 0.56, 0.58, 0.62, MAT_GREEBLE)
+    // Twin long armored ion nacelles + rear directional thruster vanes!
+    push_cone_z(mut v, Vec3.new(-1.60, 0.0, -0.85), 0.46, 0.52, 1.85, 10, 0.76, 0.75, 0.71, MAT_HULL)
+    push_cone_z(mut v, Vec3.new(1.60, 0.0, -0.85), 0.46, 0.52, 1.85, 10, 0.76, 0.75, 0.71, MAT_HULL)
+    push_box(mut v, Vec3.new(-1.60, 0.0, -2.55), Vec3.new(0.08, 0.64, 0.55), 0.42, 0.44, 0.48, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(1.60, 0.0, -2.55), Vec3.new(0.08, 0.64, 0.55), 0.42, 0.44, 0.48, MAT_GREEBLE)
+    push_thruster(mut v, Vec3.new(-1.60, 0.0, -2.75), 0.38, 0.60, 1.0, 0.62, 0.22)
+    push_thruster(mut v, Vec3.new(1.60, 0.0, -2.75), 0.38, 0.60, 1.0, 0.62, 0.22)
+}
+
+/// 11: Rebel Space Station (dual-ring orbital shipyard with radial cruiser slips & glowing hangars)
+priv fn build_rebel_station(mut v: Vec<MeshVertex>) {
+    push_ellipsoid(mut v, Vec3.new(0.0, 1.8, 0.0), Vec3.new(10.8, 6.4, 10.8), 16, 10, 0.80, 0.77, 0.72, MAT_HULL)
+    push_cyl_y(mut v, Vec3.new(0.0, -3.8, 0.0), 7.8, 3.2, 14, 0.52, 0.52, 0.54, MAT_GREEBLE)
+    // Radial spokes
+    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(22.5, 1.5, 2.8), 0.72, 0.70, 0.66, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 0.0, 0.0), Vec3.new(2.8, 1.5, 22.5), 0.72, 0.70, 0.66, MAT_HULL)
+    // 12 outer ring shipyard modules with warm glowing Rebel bays
+    for i in 0..12 {
+        let ang = (i.to_f64().to_f32() / 12.0) * TAU
+        let px = cos_f32(ang) * 20.5
+        let pz = sin_f32(ang) * 20.5
+        push_box(mut v, Vec3.new(px, 0.0, pz), Vec3.new(3.2, 2.1, 3.2), 0.78, 0.75, 0.70, MAT_HULL)
+        push_box(mut v, Vec3.new(px, 0.0, pz), Vec3.new(3.4, 0.5, 1.3), 1.0, 0.72, 0.28, 2.6)
+    }
+    push_ellipsoid(mut v, Vec3.new(0.0, 9.2, 0.0), Vec3.new(2.4, 2.4, 2.4), 12, 8, 0.35, 0.88, 1.0, 2.6)
+}
+
+/// 12: Tibanna Mining Asteroid Facility (craggy asteroid + industrial drill rig + glowing amber beacon)
 priv fn build_mining_asteroid(mut v: Vec<MeshVertex>) {
-    // Craggy base asteroid
-    push_ellipsoid(mut v, Vec3.new(0.0, -1.5, 0.0), Vec3.new(9.0, 6.2, 8.2), 7, 5, 0.44, 0.40, 0.37, 0.0)
-    push_ellipsoid(mut v, Vec3.new(5.5, -2.2, 3.0), Vec3.new(4.5, 3.6, 4.2), 6, 4, 0.38, 0.35, 0.33, 0.0)
-    // Industrial Tibanna extractor rig on top
-    push_box(mut v, Vec3.new(0.0, 4.2, 0.0), Vec3.new(3.2, 2.2, 3.2), 0.68, 0.62, 0.44, 0.0)
-    push_box(mut v, Vec3.new(0.0, 7.6, 0.0), Vec3.new(0.7, 2.4, 0.7), 0.78, 0.74, 0.60, 0.0)
-    // Glowing amber capture beacon
-    push_ellipsoid(mut v, Vec3.new(0.0, 10.2, 0.0), Vec3.new(1.2, 1.2, 1.2), 8, 5, 1.0, 0.78, 0.22, 2.0)
+    // Displaced craggy rock base
+    build_craggy_rock(mut v, Vec3.new(0.0, -1.8, 0.0), Vec3.new(9.2, 6.2, 8.4), 12, 8, 0.42, 0.38, 0.35)
+    build_craggy_rock(mut v, Vec3.new(5.2, -2.5, 3.0), Vec3.new(4.8, 3.6, 4.4), 8, 6, 0.36, 0.33, 0.31)
+    // Industrial extractor rig + solar collector fins
+    push_box(mut v, Vec3.new(0.0, 4.4, 0.0), Vec3.new(3.2, 2.4, 3.2), 0.66, 0.60, 0.44, MAT_HULL)
+    push_box(mut v, Vec3.new(0.0, 4.4, 0.0), Vec3.new(6.8, 0.25, 1.8), 0.24, 0.28, 0.36, MAT_GREEBLE)
+    push_box(mut v, Vec3.new(0.0, 7.8, 0.0), Vec3.new(0.65, 2.6, 0.65), 0.72, 0.68, 0.56, MAT_GREEBLE)
+    push_ellipsoid(mut v, Vec3.new(0.0, 10.6, 0.0), Vec3.new(1.25, 1.25, 1.25), 10, 6, 1.0, 0.78, 0.20, 3.6)
 }
 
-/// 13 & 14: Unit sphere (for planets, moons, and glowing shield bubbles)
+priv fn rock_displace(center: Vec3, rad: Vec3, d: Vec3) -> Vec3 {
+    let h = 1.0 + 0.16 * sin_f32(d.x * 5.2 + d.y * 3.7) * cos_f32(d.z * 4.8 - d.x * 2.1)
+        + 0.08 * cos_f32(d.y * 9.1 + d.z * 7.3)
+    Vec3.new(center.x + d.x * rad.x * h, center.y + d.y * rad.y * h, center.z + d.z * rad.z * h)
+}
+
+/// Craggy displaced asteroid sphere using deterministic trig octaves (so boulders look truly rocky!).
+priv fn build_craggy_rock(
+    mut verts: Vec<MeshVertex>,
+    center: Vec3,
+    rad: Vec3,
+    segs_u: u64,
+    segs_v: u64,
+    r: f32, g: f32, bl: f32,
+) {
+    let u_f = segs_u.to_f64().to_f32()
+    let v_f = segs_v.to_f64().to_f32()
+    for iv in 0..segs_v {
+        let phi0 = (iv.to_f64().to_f32() / v_f) * PI
+        let phi1 = ((iv + 1).to_f64().to_f32() / v_f) * PI
+        for iu in 0..segs_u {
+            let th0 = (iu.to_f64().to_f32() / u_f) * TAU
+            let th1 = ((iu + 1).to_f64().to_f32() / u_f) * TAU
+            let d00 = Vec3.new(sin_f32(phi0) * cos_f32(th0), cos_f32(phi0), sin_f32(phi0) * sin_f32(th0))
+            let d10 = Vec3.new(sin_f32(phi0) * cos_f32(th1), cos_f32(phi0), sin_f32(phi0) * sin_f32(th1))
+            let d01 = Vec3.new(sin_f32(phi1) * cos_f32(th0), cos_f32(phi1), sin_f32(phi1) * sin_f32(th0))
+            let d11 = Vec3.new(sin_f32(phi1) * cos_f32(th1), cos_f32(phi1), sin_f32(phi1) * sin_f32(th1))
+
+            let p00 = rock_displace(center, rad, d00)
+            let p10 = rock_displace(center, rad, d10)
+            let p01 = rock_displace(center, rad, d01)
+            let p11 = rock_displace(center, rad, d11)
+            if iv > 0 { push_tri(mut verts, p00, p01, p10, r, g, bl, MAT_GREEBLE) }
+            if iv + 1 < segs_v { push_tri(mut verts, p10, p01, p11, r, g, bl, MAT_GREEBLE) }
+        }
+    }
+}
+
+/// 13 & 14: High-resolution smooth unit sphere for planets and Fresnel deflector shields.
 priv fn build_unit_sphere(mut v: Vec<MeshVertex>, u: u64, vv: u64) {
-    push_ellipsoid(mut v, Vec3.zero(), Vec3.new(1.0, 1.0, 1.0), u, vv, 1.0, 1.0, 1.0, 0.0)
+    push_ellipsoid(mut v, Vec3.zero(), Vec3.new(1.0, 1.0, 1.0), u, vv, 1.0, 1.0, 1.0, MAT_HULL)
 }
 
-/// 15: Faceted ambient asteroid rock
-priv fn build_rock(mut v: Vec<MeshVertex>) {
-    push_ellipsoid(mut v, Vec3.zero(), Vec3.new(1.0, 0.72, 0.88), 6, 4, 0.46, 0.42, 0.39, 0.0)
+/// 16: Planetary ring annulus (inner radius 1.32, outer radius 2.15 in XZ plane) for Yavin / Endor!
+priv fn build_planet_ring(mut v: Vec<MeshVertex>) {
+    let segs: u64 = 48
+    let sf = segs.to_f64().to_f32()
+    let r_in: f32 = 1.34
+    let r_out: f32 = 2.18
+    for i in 0..segs {
+        let a0 = (i.to_f64().to_f32() / sf) * TAU
+        let a1 = ((i + 1).to_f64().to_f32() / sf) * TAU
+        let c0 = cos_f32(a0)
+        let s0 = sin_f32(a0)
+        let c1 = cos_f32(a1)
+        let s1 = sin_f32(a1)
+        let i0 = Vec3.new(c0 * r_in, 0.0, s0 * r_in)
+        let i1 = Vec3.new(c1 * r_in, 0.0, s1 * r_in)
+        let o0 = Vec3.new(c0 * r_out, 0.0, s0 * r_out)
+        let o1 = Vec3.new(c1 * r_out, 0.0, s1 * r_out)
+        let up = Vec3.new(0.0, 1.0, 0.0)
+        push_tri_smooth(mut v, i0, up, o0, up, o1, up, 0.85, 0.78, 0.68, MAT_HULL)
+        push_tri_smooth(mut v, i0, up, o1, up, i1, up, 0.85, 0.78, 0.68, MAT_HULL)
+    }
 }
 
-/// Generates all 16 procedural 3D meshes into one contiguous vertex buffer ready for Metal upload.
+/// Generates all 17 procedural high-detail 3D meshes into one contiguous vertex buffer for Metal.
 pub fn build_mesh_library() -> MeshLibrary {
-    let vertices = Vec.with_capacity<MeshVertex>(12000)
+    let vertices = Vec.with_capacity<MeshVertex>(28000)
     let ranges = Vec.with_capacity<MeshRange>(MESH_COUNT)
 
     for id in 0..MESH_COUNT {
@@ -511,9 +765,10 @@ pub fn build_mesh_library() -> MeshLibrary {
             10 => build_ywing(mut vertices)
             11 => build_rebel_station(mut vertices)
             12 => build_mining_asteroid(mut vertices)
-            13 => build_unit_sphere(mut vertices, 24, 16)
-            14 => build_unit_sphere(mut vertices, 18, 12)
-            _ => build_rock(mut vertices)
+            13 => build_unit_sphere(mut vertices, 40, 26)
+            14 => build_unit_sphere(mut vertices, 24, 16)
+            15 => build_craggy_rock(mut vertices, Vec3.zero(), Vec3.new(1.0, 0.76, 0.90), 10, 7, 0.45, 0.41, 0.38)
+            _ => build_planet_ring(mut vertices)
         }
         let count = vertices.len().to_u32() - start
         ranges.push(MeshRange { first_vertex: start, vertex_count: count })

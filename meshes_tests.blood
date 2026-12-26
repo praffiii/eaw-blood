@@ -1,9 +1,9 @@
 namespace eaw
 
-test "mesh library builds all 16 meshes with valid triangles" {
+test "mesh library builds all 17 high-detail meshes with valid triangles" {
     let lib = build_mesh_library()
     assert lib.ranges.len() == MESH_COUNT
-    assert lib.vertices.len() > 2000
+    assert lib.vertices.len() > 8000
     for i in 0..MESH_COUNT {
         let r = lib.ranges[i]
         assert r.vertex_count >= 12
