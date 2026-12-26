@@ -340,7 +340,7 @@ priv fn pack_battle_scene(
     beams.clear()
     particles.clear()
 
-    // 1. Backdrop planet + moon
+    // 1. Backdrop planet + translucent icy ring (for Yavin/Endor) + moon
     instances.push(MeshInstance {
         px: b.map.planet_pos.x, py: b.map.planet_pos.y, pz: b.map.planet_pos.z
         scale: b.map.planet_radius
@@ -349,6 +349,18 @@ priv fn pack_battle_scene(
         tint_r: b.map.planet_r, tint_g: b.map.planet_g, tint_b: b.map.planet_b
         glow: 0.0, flags: INST_FLAG_PLANET
     })
+    if b.map.id is .Endor | .Yavin {
+        instances.push(MeshInstance {
+            px: b.map.planet_pos.x, py: b.map.planet_pos.y, pz: b.map.planet_pos.z
+            scale: b.map.planet_radius
+            yaw: 0.35, pitch: 0.42, roll: 0.18
+            mesh_id: MESH_RING
+            tint_r: if b.map.id == .Yavin { 0.92 } else { 0.74 }
+            tint_g: if b.map.id == .Yavin { 0.76 } else { 0.86 }
+            tint_b: if b.map.id == .Yavin { 0.58 } else { 0.82 }
+            glow: 0.0, flags: INST_FLAG_RING
+        })
+    }
     instances.push(MeshInstance {
         px: b.map.moon_pos.x, py: b.map.moon_pos.y, pz: b.map.moon_pos.z
         scale: b.map.moon_radius
@@ -358,22 +370,24 @@ priv fn pack_battle_scene(
         glow: 0.0, flags: INST_FLAG_PLANET
     })
 
-    // 2. Decorative drifting asteroids
+    // 2. Decorative drifting craggy asteroids
     for ast in b.asteroids {
         instances.push(MeshInstance {
             px: ast.pos.x, py: ast.pos.y, pz: ast.pos.z
             scale: ast.scale
             yaw: ast.yaw, pitch: ast.yaw * 0.5, roll: 0.0
             mesh_id: MESH_ROCK
-            tint_r: 0.9, tint_g: 0.85, tint_b: 0.80
-            glow: 0.0, flags: 0
+            tint_r: 0.92, tint_g: 0.87, tint_b: 0.82
+            glow: 0.0, flags: INST_FLAG_ROCK
         })
     }
 
-    // 3. Ships, stations, mining facilities, hyperspace streaks & Fresnel deflector shields!
+    // 3. Ships, stations, mining facilities, engine plasma trails, hyperspace streaks & Fresnel deflector shields!
     for s in b.ships {
         if !s.alive { continue }
-        let flags: u32 = if s.selected { INST_FLAG_SELECTED } else { 0 }
+        let flags: u32 = (if s.selected { INST_FLAG_SELECTED } else { 0 })
+            | (if s.kind.is_capital() || (s.kind is .ImperialStation | .RebelStation) { INST_FLAG_CAPITAL } else { 0 })
+            | (if s.kind == .MiningAsteroid { INST_FLAG_ROCK } else { 0 })
         let (tr, tg, tb): (f32, f32, f32) = if s.kind == .MiningAsteroid {
             match s.faction {
                 .Empire => (0.72, 0.86, 1.0)
@@ -391,6 +405,29 @@ priv fn pack_battle_scene(
             tint_r: tr, tint_g: tg, tint_b: tb
             glow: 0.0, flags
         })
+
+        // Glowing engine plasma contrail behind moving ships
+        if !s.kind.is_station() && s.hyperspace_timer <= 0.0 {
+            let spd = s.vel.len()
+            if spd > 1.5 {
+                let fwd = forward_xz(s.yaw)
+                let back_off = if s.kind.is_capital() { s.radius * 0.92 } else { s.radius * 0.78 }
+                let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.42 } else { 0.75 }), 3.0, 22.0)
+                let start_p = s.pos.sub(fwd.scale(back_off))
+                let end_p = start_p.sub(fwd.scale(trail_len))
+                let (er, eg, eb): (f32, f32, f32) = match s.kind {
+                    .XWing => (1.0, 0.36, 0.52)
+                    .YWing | .NebulonFrigate | .CorellianCorvette => (1.0, 0.62, 0.24)
+                    _ => (0.34, 0.86, 1.0)
+                }
+                beams.push(BeamInstance {
+                    ax: end_p.x, ay: end_p.y, az: end_p.z
+                    width: if s.kind.is_capital() { 2.4 } else if s.kind.is_fighter() { 0.48 } else { 1.15 }
+                    bx: start_p.x, by: start_p.y, bz: start_p.z
+                    r: er, g: eg, b: eb, alpha: 0.68
+                })
+            }
+        }
 
         // Hyperspace exit light streak while warping in!
         if s.hyperspace_timer > 0.0 {
@@ -457,12 +494,18 @@ priv fn pack_battle_scene(
         })
     }
 
-    // 5. Explosion & spark particles
+    // 5. Explosion & shockwave ring particles
     for pt in b.particles {
         let life_t = clamp_f32(1.0 - pt.age / std.f32.max(0.01, pt.life), 0.0, 1.0)
+        let sz = if pt.size < 0.0 {
+            // Shockwave ring expands cleanly from 0.2 -> 1.0 of its max radius!
+            pt.size * (0.20 + (1.0 - life_t) * 1.15)
+        } else {
+            pt.size * (0.65 + (1.0 - life_t) * 0.95)
+        }
         particles.push(ParticleInstance {
             px: pt.pos.x, py: pt.pos.y, pz: pt.pos.z
-            size: pt.size * (0.6 + (1.0 - life_t) * 0.9)
+            size: sz
             r: pt.r, g: pt.g, b: pt.b
             alpha: life_t * life_t
         })
@@ -534,10 +577,13 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
                 }
                 pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
                 let eye = app.camera.eye()
+                let fwd = app.camera.target.sub(eye).norm()
                 let u = FrameUniforms {
                     view_proj: vp
                     eye_x: eye.x, eye_y: eye.y, eye_z: eye.z
                     time: app.time
+                    fwd_x: fwd.x, fwd_y: fwd.y, fwd_z: fwd.z
+                    tan_half_fov: tan_f32(app.camera.fov_y * 0.5)
                     nebula_r: app.battle.map.nebula_r
                     nebula_g: app.battle.map.nebula_g
                     nebula_b: app.battle.map.nebula_b
@@ -578,12 +624,15 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
                 pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
 
                 let eye = app.camera.eye()
+                let fwd = app.camera.target.sub(eye).norm()
                 let shake_x = if app.camera.shake > 0.01 { sin_f32(app.time * 52.0) * app.camera.shake * 2.4 } else { 0.0 }
                 let shake_y = if app.camera.shake > 0.01 { cos_f32(app.time * 47.0) * app.camera.shake * 2.4 } else { 0.0 }
                 let u = FrameUniforms {
                     view_proj: vp2
                     eye_x: eye.x + shake_x, eye_y: eye.y + shake_y, eye_z: eye.z
                     time: app.time
+                    fwd_x: fwd.x, fwd_y: fwd.y, fwd_z: fwd.z
+                    tan_half_fov: tan_f32(app.camera.fov_y * 0.5)
                     nebula_r: app.battle.map.nebula_r
                     nebula_g: app.battle.map.nebula_g
                     nebula_b: app.battle.map.nebula_b
@@ -641,6 +690,8 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
                     view_proj: gvp
                     eye_x: 0.0, eye_y: 0.0, eye_z: 100.0
                     time: app.time
+                    fwd_x: 0.0, fwd_y: 0.0, fwd_z: -1.0
+                    tan_half_fov: tan_f32(gcam.fov_y * 0.5)
                     nebula_r: 0.05, nebula_g: 0.08, nebula_b: 0.16
                     screen_w: sw
                     screen_h: sh
