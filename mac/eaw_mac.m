@@ -104,6 +104,12 @@ typedef struct {
     float dir_x, dir_y, inv_w, inv_h;
 } EawBlurParams;
 
+typedef struct {
+    float px, py, pz, size;
+    float r, g, b, alpha;
+    float seed, pad0, pad1, pad2;
+} EawGalNode;
+
 // Modern AAA Star Wars Metal Shading Language (MSL) shader suite.
 static NSString *const kEawShaders =
 @"#include <metal_stdlib>\n"
@@ -166,6 +172,12 @@ static NSString *const kEawShaders =
 "\n"
 "struct BlurParams {\n"
 "    float dir_x, dir_y, inv_w, inv_h;\n"
+"};\n"
+"\n"
+"struct GalNode {\n"
+"    float px, py, pz, size;\n"
+"    float r, g, b, alpha;\n"
+"    float seed, pad0, pad1, pad2;\n"
 "};\n"
 "\n"
 "static float hash13(float3 p3) {\n"
@@ -255,7 +267,7 @@ static NSString *const kEawShaders =
 "    return scol * core * brightness * (0.28 + 1.35 * mag) * tw;\n"
 "}\n"
 "\n"
-"// Hero navigational stars with razor-thin optical 4-point telescope diffraction spikes\n"
+"// Subtle photographic brightest stars (delicate optical Airy core, NO oversized cartoon crosses)\n"
 "static float3 eval_hero_stars(float3 cc, float scale, float time) {\n"
 "    float2 gv = cc.xy * scale;\n"
 "    float2 id0 = floor(gv);\n"
@@ -266,20 +278,20 @@ static NSString *const kEawShaders =
 "        for (int ox = -1; ox <= 1; ox++) {\n"
 "            float2 id = id0 + float2(float(ox), float(oy));\n"
 "            float rnd = hash21(id + float2(face_off, face_off * 0.37));\n"
-"            if (rnd < 0.989) continue;\n"
+"            if (rnd < 0.993) continue;\n"
 "            float2 off = float2(hash21(id * 1.91 + face_off) - 0.5, hash21(id * 2.83 + face_off * 1.7) - 0.5) * 0.60;\n"
 "            float2 dp = f0 - float2(float(ox), float(oy)) - off;\n"
 "            float d2 = dot(dp, dp);\n"
-"            float mag = clamp((rnd - 0.989) / 0.011, 0.0, 1.0);\n"
-"            float tw = 0.92 + 0.08 * sin(time * 1.6 + rnd * 80.0);\n"
-"            float core = exp(-d2 / 0.00075) * (0.95 + mag * 1.15);\n"
-"            float halo = exp(-d2 / 0.012) * (0.09 + mag * 0.12);\n"
+"            float mag = clamp((rnd - 0.993) / 0.007, 0.0, 1.0);\n"
+"            float tw = 0.94 + 0.06 * sin(time * 1.4 + rnd * 80.0);\n"
+"            float core = exp(-d2 / 0.00048) * (0.85 + mag * 0.95);\n"
+"            float halo = exp(-d2 / 0.0045) * (0.08 + mag * 0.10);\n"
 "            float2 ad = abs(dp);\n"
-"            float sp_h = exp(-ad.y * 115.0) * exp(-ad.x * 11.5);\n"
-"            float sp_v = exp(-ad.x * 115.0) * exp(-ad.y * 11.5);\n"
-"            float spikes = (sp_h + sp_v) * (0.18 + mag * 0.34);\n"
+"            float sp_h = exp(-ad.y * 190.0) * exp(-ad.x * 26.0);\n"
+"            float sp_v = exp(-ad.x * 190.0) * exp(-ad.y * 26.0);\n"
+"            float spikes = (sp_h + sp_v) * (0.07 + mag * 0.14);\n"
 "            float3 scol = star_blackbody(fract(rnd * 53.7));\n"
-"            acc += (scol * (halo + spikes) + mix(scol, float3(1.0), 0.60) * core) * tw;\n"
+"            acc += (scol * (halo + spikes) + mix(scol, float3(1.0), 0.65) * core) * tw;\n"
 "        }\n"
 "    }\n"
 "    return acc;\n"
@@ -327,134 +339,204 @@ static NSString *const kEawShaders =
 "    texture2d<float> sky_tex [[texture(0)]],\n"
 "    texture2d<float> galaxy_tex [[texture(1)]]\n"
 ") {\n"
-"    constexpr sampler samp(mag_filter::linear, min_filter::linear, mip_filter::linear, address::clamp_to_edge);\n"
 "    float sw = max(1.0f, u.nebula_sw.w);\n"
 "    float sh = max(1.0f, u.screen_h);\n"
 "    float aspect = sw / sh;\n"
 "    float2 ndc = float2(in.uv.x * 2.0 - 1.0, in.uv.y * 2.0 - 1.0);\n"
 "    float time = u.eye_time.w;\n"
 "\n"
-"    // Mode 2D: Authentic Photorealistic Star Wars Barred-Spiral Galactic Conquest Map!\n"
-"    if (u.mode_2d != 0u) {\n"
-"        // Center the luminous golden Galactic Core behind Coruscant/Kuat/Corellia (Core Worlds)\n"
-"        float2 map_center = float2(0.46, 0.56);\n"
-"        float2 dp = in.uv - map_center;\n"
-"        float2 guv = float2(dp.x * 1.02 + 0.50, 0.50 - dp.y * 1.12);\n"
-"        float edge_fade = smoothstep(0.0, 0.14, guv.x) * smoothstep(1.0, 0.86, guv.x)\n"
-"                        * smoothstep(0.0, 0.14, guv.y) * smoothstep(1.0, 0.86, guv.y);\n"
-"        float3 gsample = galaxy_tex.sample(samp, clamp(guv, float2(0.002), float2(0.998))).rgb;\n"
-"        // Rich astrophotography contrast so spiral arms & dark dust lanes shine without washing out HUD/planets\n"
-"        float3 gal = pow(max(gsample, float3(0.0)), float3(1.12)) * 0.82 * edge_fade;\n"
-"        float3 col = float3(0.002, 0.004, 0.009) + gal;\n"
-"\n"
-"        // Crisp Retina sub-pixel sparkling foreground & deep-field stars over the galaxy\n"
-"        float2 sc_p = float2((in.uv.x - 0.5) * aspect, in.uv.y - 0.5);\n"
-"        float3 cc2d = float3(sc_p, 0.0);\n"
-"        col += eval_star_layer(cc2d, 195.0, 0.945, 0.0022, 0.72, 11.3, time);\n"
-"        col += eval_star_layer(cc2d, 95.0,  0.972, 0.0018, 1.05, 47.9, time);\n"
-"\n"
-"        // Delicate Star Wars cartographic radial azimuth ticks (no blocky graph paper!)\n"
-"        float2 mp = float2(dp.x * aspect, dp.y);\n"
-"        float mr = length(mp);\n"
-"        float mang = atan2(mp.y, mp.x);\n"
-"        float spoke = exp(-pow(abs(sin(mang * 6.0)), 2.0) * 900.0);\n"
-"        float spoke_mask = smoothstep(0.10, 0.16, mr) * (1.0 - smoothstep(0.55, 0.78, mr));\n"
-"        col += float3(0.28, 0.58, 0.86) * spoke * spoke_mask * 0.045;\n"
-"        return float4(col, 1.0);\n"
-"    }\n"
-"\n"
-"    // Mode 3D: Infinite-Resolution Retina Volumetric Star Wars Deep-Space Galaxy Skybox!\n"
 "    float3 fwd = normalize(u.fwd_fov.xyz);\n"
 "    float3 up_ref = (abs(fwd.y) > 0.98) ? float3(0.0, 0.0, 1.0) : float3(0.0, 1.0, 0.0);\n"
 "    float3 right = normalize(cross(fwd, up_ref));\n"
 "    float3 up = cross(right, fwd);\n"
 "    float th = max(0.25f, u.fwd_fov.w);\n"
 "    float3 rd = normalize(fwd + right * (ndc.x * aspect * th) + up * (ndc.y * th));\n"
+"    float3 cc = cube_star_coord(rd);\n"
 "\n"
-"    // Pitch-black deep cosmic vacuum base\n"
-"    float3 col = float3(0.0008, 0.0014, 0.0032);\n"
+"    // Mode 1: Deep Intergalactic Void Backdrop for Living 3D Rotating Galaxy (ZERO flat 2D wallpaper!)\n"
+"    if (u.mode_2d != 0u) {\n"
+"        float3 col = float3(0.0010, 0.0018, 0.0042);\n"
+"        // Subtle distant intergalactic faint haze + crisp deep-field background stars\n"
+"        float3 drift = float3(time * 0.0025, 0.0, -time * 0.0018);\n"
+"        float n_bg = fbm3(rd * 2.4 + drift);\n"
+"        col += float3(0.008, 0.015, 0.032) * smoothstep(0.38, 0.85, n_bg);\n"
+"        col += eval_star_layer(cc, 260.0, 0.945, 0.0016, 0.42, 13.7, time);\n"
+"        col += eval_star_layer(cc, 135.0, 0.974, 0.0014, 0.72, 61.2, time);\n"
+"        col += eval_star_layer(cc, 64.0,  0.990, 0.0012, 1.05, 119.4, time);\n"
+"        return float4(col, 1.0);\n"
+"    }\n"
 "\n"
-"    // 1. Tilted 3D Volumetric Milky Way / Star Wars Galactic Band (sweeping diagonally across battle sky)\n"
-"    float3 g_up    = normalize(float3(-0.34, 0.80, -0.49));\n"
+"    // Mode 0: Sins of a Solar Empire II / Homeworld 3 Per-Sector Volumetric Deep-Space Atmosphere!\n"
+"    // Zero static stickers — every sector has its own slowly drifting volumetric clouds, dark dust rifts & parallax.\n"
+"    uint sector = u.pad0;\n"
+"    float3 col = float3(0.0010, 0.0017, 0.0036);\n"
+"\n"
+"    // Sector-specific volumetric palette & galactic plane tilt\n"
+"    float3 neb_a = float3(0.038, 0.115, 0.185);  // Endor: deep oceanic teal & indigo\n"
+"    float3 neb_b = float3(0.085, 0.175, 0.245);\n"
+"    float3 neb_hi = float3(0.24, 0.34, 0.42);\n"
+"    float3 g_up = normalize(float3(-0.28, 0.84, -0.46));\n"
+"    float neb_strength = 0.72;\n"
+"    if (sector == 1u) { // Yavin IV: warm gas-giant copper-gold & amber backlit dust ribbons (Homeworld vibe)\n"
+"        neb_a = float3(0.18, 0.072, 0.028);\n"
+"        neb_b = float3(0.34, 0.165, 0.055);\n"
+"        neb_hi = float3(0.62, 0.38, 0.16);\n"
+"        g_up = normalize(float3(0.32, 0.76, -0.56));\n"
+"        neb_strength = 0.92;\n"
+"    } else if (sector == 2u) { // Coruscant: royal-navy Core Worlds starlight belt & warm champagne dust\n"
+"        neb_a = float3(0.036, 0.072, 0.175);\n"
+"        neb_b = float3(0.14, 0.16, 0.24);\n"
+"        neb_hi = float3(0.42, 0.34, 0.22);\n"
+"        g_up = normalize(float3(-0.42, 0.74, -0.52));\n"
+"        neb_strength = 0.82;\n"
+"    } else if (sector == 3u) { // Tatooine: Outer Rim twin-sun golden sand-haze & dusty violet void\n"
+"        neb_a = float3(0.11, 0.068, 0.125);\n"
+"        neb_b = float3(0.26, 0.165, 0.078);\n"
+"        neb_hi = float3(0.54, 0.38, 0.18);\n"
+"        g_up = normalize(float3(0.18, 0.88, -0.44));\n"
+"        neb_strength = 0.76;\n"
+"    } else if (sector == 4u) { // Hoth: freezing cobalt & crystalline ice-cyan comet dust nebula\n"
+"        neb_a = float3(0.032, 0.105, 0.24);\n"
+"        neb_b = float3(0.12, 0.28, 0.46);\n"
+"        neb_hi = float3(0.36, 0.62, 0.82);\n"
+"        g_up = normalize(float3(-0.22, 0.82, 0.52));\n"
+"        neb_strength = 0.88;\n"
+"    } else if (sector == 5u) { // Mustafar: volcanic ash-obsidian & smoldering ember-crimson clouds\n"
+"        neb_a = float3(0.16, 0.028, 0.018);\n"
+"        neb_b = float3(0.38, 0.095, 0.025);\n"
+"        neb_hi = float3(0.74, 0.26, 0.06);\n"
+"        g_up = normalize(float3(-0.35, 0.72, -0.60));\n"
+"        neb_strength = 1.05;\n"
+"    }\n"
+"\n"
 "    float3 g_right = normalize(cross(float3(0.0, 1.0, 0.0), g_up));\n"
 "    float3 g_fwd   = normalize(cross(g_up, g_right));\n"
 "    float3 gd = float3(dot(rd, g_right), dot(rd, g_up), dot(rd, g_fwd));\n"
 "    float lat = gd.y;\n"
-"    float band_env = exp(-lat * lat * 28.0);\n"
-"    float wide_env = exp(-lat * lat * 9.5);\n"
 "\n"
-"    // Domain-warped 6-octave wispy cosmic dust & starlight filaments (infinite Retina resolution!)\n"
+"    // Subtle live volumetric drift + subtle camera-position parallax so sky clouds breathe & shift smoothly\n"
+"    float3 par = u.eye_time.xyz * 0.00055;\n"
+"    float3 drift1 = float3(time * 0.007, -time * 0.0025, time * 0.004) + par;\n"
+"    float3 drift2 = float3(-time * 0.005, time * 0.003, -time * 0.006) + par * 1.6;\n"
+"\n"
 "    float3 warp = float3(\n"
-"        fbm3(gd * 2.6 + float3(3.1, -1.7, 5.4)),\n"
-"        fbm3(gd * 2.6 + float3(-4.2, 6.3, -2.1)),\n"
-"        fbm3(gd * 2.6 + float3(1.9, 2.8, -6.5))\n"
+"        fbm3(gd * 2.2 + drift1 + float3(3.1, -1.7, 5.4)),\n"
+"        fbm3(gd * 2.2 + drift1 + float3(-4.2, 6.3, -2.1)),\n"
+"        fbm3(gd * 2.2 + drift1 + float3(1.9, 2.8, -6.5))\n"
 "    ) - 0.5;\n"
-"    float cloud_hi = fbm6(gd * 4.5 + warp * 1.25);\n"
-"    float cloud_fine = fbm6(gd * 10.5 + warp * 0.85);\n"
-"    float core_align = max(dot(gd, normalize(float3(0.55, 0.0, -0.83))), 0.0);\n"
-"    float core_glow = pow(core_align, 3.2) * exp(-lat * lat * 20.0);\n"
+"    float cloud_lo = fbm6(gd * 3.1 + warp * 1.15 + drift1 * 0.5);\n"
+"    float cloud_hi = fbm6(gd * 7.4 + warp * 0.85 + drift2 * 0.6);\n"
 "\n"
-"    // Rich astrophotography palette: deep obsidian void, sapphire spiral arms, warm gold core, subtle H-II knots\n"
-"    float3 arm_blue = float3(0.045, 0.095, 0.21) + u.nebula_sw.xyz * 0.14;\n"
-"    float3 core_gold = float3(0.34, 0.25, 0.17);\n"
-"    float3 h2_rose = float3(0.24, 0.06, 0.12);\n"
-"    float star_clouds = smoothstep(0.38, 0.80, cloud_hi) * 0.62 + smoothstep(0.46, 0.84, cloud_fine) * 0.38;\n"
-"    float h2_knots = smoothstep(0.71, 0.88, cloud_fine) * band_env;\n"
-"    float3 mw_light = arm_blue * (wide_env * star_clouds * 0.28 + band_env * star_clouds * 0.34)\n"
-"                    + core_gold * (core_glow * (0.45 + 0.55 * star_clouds) * 0.52)\n"
-"                    + h2_rose * h2_knots * 0.24;\n"
+"    float band_env = exp(-lat * lat * 16.0);\n"
+"    float wide_env = exp(-lat * lat * 4.2);\n"
+"    float wisps = smoothstep(0.36, 0.78, cloud_lo) * 0.65 + smoothstep(0.44, 0.82, cloud_hi) * 0.35;\n"
+"    float ridges = smoothstep(0.60, 0.84, cloud_hi) * band_env;\n"
 "\n"
-"    // High-contrast Dark Absorbing Cosmic Dust Rift carving dramatically along the Galactic Equator\n"
-"    float rift_n = fbm6(gd * 7.2 + warp * 1.50 + float3(9.2, 1.3, -4.7));\n"
-"    float dark_rift = smoothstep(0.40, 0.68, rift_n) * exp(-lat * lat * 76.0);\n"
-"    float dust_absorb = 1.0 - dark_rift * 0.92;\n"
-"    col += mw_light * dust_absorb;\n"
-"\n"
-"    // 2. Iconic Distant Spiral Galaxy in Open Deep Space (100% seamless zero-edge blend, Empire Strikes Back vista!)\n"
-"    float3 dgal_dir = normalize(float3(0.50, -0.20, -0.84));\n"
-"    float dg_cos = dot(rd, dgal_dir);\n"
-"    if (dg_cos > 0.82) {\n"
-"        float3 dg_r = normalize(cross(float3(0.18, 0.98, 0.0), dgal_dir));\n"
-"        float3 dg_u = cross(dgal_dir, dg_r);\n"
-"        float2 lp = float2(dot(rd, dg_r), dot(rd, dg_u)) / max(dg_cos, 0.001f);\n"
-"        // Tilted oblique distant galaxy (~22 deg apparent span) with pure smooth elliptical feathering\n"
-"        float c_rot = 0.90, s_rot = 0.436;\n"
-"        float2 rp = float2(lp.x * c_rot - lp.y * s_rot, (lp.x * s_rot + lp.y * c_rot) * 1.52);\n"
-"        float2 dguv = rp * 2.55 + 0.5;\n"
-"        if (dguv.x > 0.02 && dguv.x < 0.98 && dguv.y > 0.02 && dguv.y < 0.98) {\n"
-"            float3 raw_dg = galaxy_tex.sample(samp, dguv).rgb;\n"
-"            // Subtract residual sky floor so outer edges dissolve purely into zero with zero box boundary\n"
-"            float3 dg_rgb = max(raw_dg - float3(0.018), float3(0.0));\n"
-"            float2 e = (dguv - 0.5) * 2.0;\n"
-"            float rad_fade = smoothstep(0.92, 0.18, dot(e, e));\n"
-"            float box_fade = smoothstep(0.02, 0.16, dguv.x) * smoothstep(0.98, 0.84, dguv.x)\n"
-"                           * smoothstep(0.02, 0.16, dguv.y) * smoothstep(0.98, 0.84, dguv.y);\n"
-"            float dg_mask = rad_fade * box_fade;\n"
-"            col += pow(dg_rgb, float3(1.22)) * dg_mask * 0.78;\n"
-"        }\n"
-"    }\n"
-"\n"
-"    // 3. 5-Tier Distortion-Free Cube-Mapped Retina Pinpoint Starfield\n"
-"    float3 cc = cube_star_coord(rd);\n"
-"    // Tier 1: Dense glittering Milky Way star-dust powder concentrated along the galactic band\n"
-"    float3 mw_dust_stars = eval_star_layer(cc, 340.0, 0.875, 0.0017, 0.56, 3.7, time);\n"
-"    col += mw_dust_stars * (0.12 + band_env * 1.45) * (0.24 + 0.76 * dust_absorb);\n"
-"    // Tier 2: Crisp deep-field faint background stars across all of space\n"
-"    col += eval_star_layer(cc, 220.0, 0.942, 0.0016, 0.58, 29.4, time) * (0.42 + 0.58 * dust_absorb);\n"
-"    // Tier 3: Medium blackbody-colored starfield\n"
-"    col += eval_star_layer(cc, 122.0, 0.968, 0.0015, 0.96, 71.1, time);\n"
-"    // Tier 4: Bright foreground navigational stars\n"
-"    col += eval_star_layer(cc, 58.0,  0.984, 0.0014, 1.35, 137.8, time);\n"
-"    // Tier 5: Rare Hero Stars with razor-thin optical 4-point diffraction spikes\n"
-"    col += eval_hero_stars(cc, 24.0, time);\n"
-"\n"
-"    // 4. Distant Key Star / Solar Corona & Delicate Horizontal Anamorphic Streak\n"
+"    // Sunlit volumetric rim scattering inside the clouds facing the system star\n"
 "    float3 sun_dir = normalize(float3(0.68, 0.56, 0.48));\n"
 "    float sd = max(dot(rd, sun_dir), 0.0);\n"
+"    float sun_scatter = pow(sd, 3.0) * 0.55 + 0.45;\n"
+"\n"
+"    float3 vol_neb = (neb_a * wide_env * wisps * 0.42\n"
+"                    + neb_b * band_env * wisps * 0.52\n"
+"                    + neb_hi * ridges * (0.35 + 0.65 * sun_scatter) * 0.48) * neb_strength;\n"
+"\n"
+"    // High-contrast dark absorbing dust lanes carving sharp silhouettes across the glowing clouds\n"
+"    float rift_n = fbm6(gd * 5.8 + warp * 1.40 + drift2 * 0.35 + float3(8.7, -2.1, 4.3));\n"
+"    float dark_rift = smoothstep(0.41, 0.69, rift_n) * exp(-lat * lat * 46.0);\n"
+"    float dust_absorb = 1.0 - dark_rift * 0.88;\n"
+"    col += vol_neb * dust_absorb;\n"
+"\n"
+"    // Crisp 4-tier photographic cube-mapped Retina starfield (no oversized crosses!)\n"
+"    float3 mw_dust_stars = eval_star_layer(cc, 350.0, 0.890, 0.0016, 0.52, 3.7, time);\n"
+"    col += mw_dust_stars * (0.10 + band_env * 1.15) * (0.20 + 0.80 * dust_absorb);\n"
+"    col += eval_star_layer(cc, 225.0, 0.946, 0.0015, 0.54, 29.4, time) * (0.42 + 0.58 * dust_absorb);\n"
+"    col += eval_star_layer(cc, 124.0, 0.972, 0.0014, 0.88, 71.1, time);\n"
+"    col += eval_star_layer(cc, 58.0,  0.986, 0.0013, 1.25, 137.8, time);\n"
+"    col += eval_hero_stars(cc, 26.0, time);\n"
+"\n"
+"    // System star solar disc, atmospheric corona & subtle Tatooine binary companion star\n"
 "    float disc = smoothstep(0.99935, 0.99988, sd);\n"
-"    float corona = pow(sd, 110.0) * 0.85 + pow(sd, 18.0) * 0.06;\n"
+"    float corona = pow(sd, 110.0) * 0.85 + pow(sd, 18.0) * 0.08;\n"
 "    col += float3(1.0, 0.94, 0.82) * (disc * 4.2 + corona);\n"
+"    if (sector == 3u) {\n"
+"        float3 sun2 = normalize(float3(0.58, 0.48, 0.65));\n"
+"        float sd2 = max(dot(rd, sun2), 0.0);\n"
+"        col += float3(1.0, 0.72, 0.42) * (smoothstep(0.9995, 0.99992, sd2) * 3.4 + pow(sd2, 120.0) * 0.55);\n"
+"    }\n"
 "    return float4(col, 1.0);\n"
+"}\n"
+"\n"
+"// --- 1B. Living 3D Rotating Galaxy Pipeline (24,000+ Real GPU Stars, Volumetric Nebulae & Dark Dust Lanes) ---\n"
+"struct GalOut {\n"
+"    float4 pos [[position]];\n"
+"    float2 uv;\n"
+"    float4 color;\n"
+"    float seed;\n"
+"};\n"
+"\n"
+"vertex GalOut gal_vs(\n"
+"    uint vid [[vertex_id]],\n"
+"    uint iid [[instance_id]],\n"
+"    constant GalNode *nodes [[buffer(0)]],\n"
+"    constant FrameUniforms &u [[buffer(1)]]\n"
+") {\n"
+"    GalNode n = nodes[iid];\n"
+"    // Real differential Keplerian galactic rotation right on the GPU!\n"
+"    float r_xz = length(float2(n.px, n.pz));\n"
+"    float omega = 0.042 / (1.0 + r_xz * 0.020);\n"
+"    float ang = u.eye_time.w * omega;\n"
+"    float ca = cos(ang), sa = sin(ang);\n"
+"    float3 center = float3(n.px * ca - n.pz * sa, n.py, n.px * sa + n.pz * ca);\n"
+"\n"
+"    float3 to_eye = u.eye_time.xyz - center;\n"
+"    float dist = max(length(to_eye), 1.0f);\n"
+"    float3 fwd = to_eye / dist;\n"
+"    float3 up_ref = (abs(fwd.y) > 0.96) ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);\n"
+"    float3 right = normalize(cross(up_ref, fwd));\n"
+"    float3 up = cross(fwd, right);\n"
+"\n"
+"    // Preserve ultra-fine razor-sharp pinpoint star size (no chunky confetti dots!) while clouds stay true world-scale\n"
+"    float sz = (n.size < 1.2) ? max(n.size * 0.58, dist * 0.00115) : n.size;\n"
+"    float2 corners[6] = {\n"
+"        float2(-1.0, -1.0), float2(1.0, -1.0), float2(1.0, 1.0),\n"
+"        float2(-1.0, -1.0), float2(1.0, 1.0), float2(-1.0, 1.0)\n"
+"    };\n"
+"    float2 c = corners[vid];\n"
+"    // Per-cloud organic rotation so volumetric clouds never look grid-aligned\n"
+"    float cr = cos(n.seed * 6.2831853 + ang * 0.5), sr = sin(n.seed * 6.2831853 + ang * 0.5);\n"
+"    float2 rc = (n.size >= 1.2) ? float2(c.x * cr - c.y * sr, c.x * sr + c.y * cr) : c;\n"
+"    float3 wp = center + (right * rc.x + up * rc.y) * sz;\n"
+"\n"
+"    GalOut o;\n"
+"    o.pos = u.vp * float4(wp, 1.0);\n"
+"    o.uv = c;\n"
+"    o.color = float4(n.r, n.g, n.b, n.alpha);\n"
+"    o.seed = n.seed;\n"
+"    return o;\n"
+"}\n"
+"\n"
+"fragment float4 gal_cloud_fs(GalOut in [[stage_in]]) {\n"
+"    float r2 = dot(in.uv, in.uv);\n"
+"    if (r2 > 1.0) discard_fragment();\n"
+"    // Multi-lobe organic cosmic dust/nebula puff (zero hard circular discs!)\n"
+"    float n1 = vnoise3(float3(in.uv * 2.4 + in.seed * 11.3, in.seed * 5.7));\n"
+"    float n2 = vnoise3(float3(in.uv * 5.2 - in.seed * 7.1, in.seed * 3.1));\n"
+"    float wisp = clamp(0.45 + 0.65 * n1 + 0.35 * (n2 - 0.5), 0.0, 1.0);\n"
+"    float falloff = pow(1.0 - r2, 2.2) * wisp;\n"
+"    float a = falloff * in.color.a;\n"
+"    if (a < 0.004) discard_fragment();\n"
+"    return float4(in.color.rgb, a);\n"
+"}\n"
+"\n"
+"fragment float4 gal_star_fs(GalOut in [[stage_in]], constant FrameUniforms &u [[buffer(0)]]) {\n"
+"    float r2 = dot(in.uv, in.uv);\n"
+"    if (r2 > 1.0) discard_fragment();\n"
+"    float tw = 0.88 + 0.12 * sin(u.eye_time.w * (1.2 + in.seed * 2.4) + in.seed * 95.0);\n"
+"    float core = exp(-r2 * 18.0);\n"
+"    float halo = exp(-r2 * 3.8) * 0.22;\n"
+"    float3 col = in.color.rgb * (halo + core * 1.15) + float3(1.0) * (core * 0.22);\n"
+"    return float4(col * tw, clamp((core + halo) * in.color.a * tw, 0.0, 1.0));\n"
 "}\n"
 "\n"
 "// --- 2. Shadow-Mapped Cook-Torrance GGX PBR Ships, 6 Star Wars Worlds & Holographic Rings ---\n"
@@ -804,6 +886,19 @@ static NSString *const kEawShaders =
 "        return float4(col, a);\n"
 "    }\n"
 "\n"
+"    // Style 5: Animated 3D Hyperspace Trade Corridor (Sins II phase-lane pulses!)\n"
+"    if (in.style > 4.5) {\n"
+"        float d = abs(y);\n"
+"        float core = exp(-d * d * 24.0);\n"
+"        float glow = exp(-d * d * 3.8) * 0.45;\n"
+"        float pkt1 = pow(0.5 + 0.5 * sin(x * 18.0 - t * 3.6), 8.0);\n"
+"        float pkt2 = pow(0.5 + 0.5 * sin(x * 18.0 + t * 2.4 + 2.1), 10.0);\n"
+"        float ends = smoothstep(0.0, 0.06, x) * smoothstep(1.0, 0.94, x);\n"
+"        float energy = (core * 0.65 + glow + core * (pkt1 * 1.45 + pkt2 * 0.85)) * ends;\n"
+"        float3 col = base_rgb * (1.15 + pkt1 * 1.2) + float3(0.95, 0.98, 1.0) * (core * pkt1 * 0.75);\n"
+"        return float4(col, clamp(energy * in.color.a, 0.0, 1.0));\n"
+"    }\n"
+"\n"
 "    // Style 4: Proton Torpedo (Glowing Golden-White Plasma Warhead + Fiery Exhaust Ribbon)\n"
 "    if (in.style > 3.5) {\n"
 "        float head_d = length(float2((x - 0.86) * 5.5, y * 1.8));\n"
@@ -851,6 +946,7 @@ static NSString *const kEawShaders =
 "    float4 color;\n"
 "    float is_ring;\n"
 "    float is_flash;\n"
+"    float is_dust;\n"
 "};\n"
 "\n"
 "vertex PartOut part_vs(\n"
@@ -876,8 +972,10 @@ static NSString *const kEawShaders =
 "    o.pos = u.vp * float4(wp, 1.0);\n"
 "    o.uv = c;\n"
 "    float raw_a = p.alpha;\n"
+"    o.is_dust = (raw_a < 0.0) ? 1.0 : 0.0;\n"
 "    o.is_flash = (raw_a > 1.5) ? 1.0 : 0.0;\n"
-"    o.color = float4(p.r, p.g, p.b, (raw_a > 1.5) ? (raw_a - 2.0) : raw_a);\n"
+"    float clean_a = (raw_a < 0.0) ? (-raw_a) : ((raw_a > 1.5) ? (raw_a - 2.0) : raw_a);\n"
+"    o.color = float4(p.r, p.g, p.b, clean_a);\n"
 "    o.is_ring = (p.size < 0.0) ? 1.0 : 0.0;\n"
 "    return o;\n"
 "}\n"
@@ -885,6 +983,11 @@ static NSString *const kEawShaders =
 "fragment float4 part_fs(PartOut in [[stage_in]]) {\n"
 "    float r = length(in.uv);\n"
 "    if (r > 1.0) discard_fragment();\n"
+"    if (in.is_dust > 0.5) {\n"
+"        // Soft 3D parallax space dust & volumetric battle haze motes (Homeworld 3 atmosphere!)\n"
+"        float soft = pow(max(0.0f, 1.0f - r * r), 2.4);\n"
+"        return float4(in.color.rgb, soft * in.color.a);\n"
+"    }\n"
 "    if (in.is_ring > 0.5) {\n"
 "        float ring = exp(-pow((r - 0.80) / 0.10, 2.0));\n"
 "        return float4(in.color.rgb * 3.0, ring * in.color.a);\n"
@@ -1219,6 +1322,8 @@ static id<MTLCommandQueue> g_queue = nil;
 
 static id<MTLRenderPipelineState> g_shadow_pso = nil;
 static id<MTLRenderPipelineState> g_bg_pso = nil;
+static id<MTLRenderPipelineState> g_gal_cloud_pso = nil;
+static id<MTLRenderPipelineState> g_gal_star_pso = nil;
 static id<MTLRenderPipelineState> g_mesh_pso = nil;
 static id<MTLRenderPipelineState> g_mesh_1x_pso = nil;
 static id<MTLRenderPipelineState> g_trans_pso = nil;
@@ -1258,6 +1363,10 @@ static int32_t g_active_music = -1;
 static uint32_t g_music_muted = 0;
 
 static id<MTLBuffer> g_mesh_vbuf = nil;
+static id<MTLBuffer> g_gal_cloud_buf = nil;
+static uint32_t g_gal_cloud_count = 0;
+static id<MTLBuffer> g_gal_star_buf = nil;
+static uint32_t g_gal_star_count = 0;
 static EawMeshRange *g_mesh_ranges = NULL;
 static size_t g_mesh_range_count = 0;
 static float g_mesh_radius[32];
@@ -1845,6 +1954,199 @@ void eaw_mac_set_music(uint32_t track_id, uint32_t muted) {
     }
 }
 
+static float gal_rand(uint64_t *s) {
+    uint64_t x = *s;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *s = x;
+    return (float)((x >> 40) & 0xFFFFFFu) / (float)0x1000000u;
+}
+
+static float gal_gauss(uint64_t *s) {
+    return (gal_rand(s) + gal_rand(s) + gal_rand(s) + gal_rand(s) - 2.0f) * 0.65f;
+}
+
+// Builds a silky, cinematic 38,000-node 3D barred-spiral galaxy (volumetric clouds, dark dust rifts & 36,000 fine orbiting 3D stars)
+static void build_3d_galaxy(void) {
+    const uint32_t MAX_CLOUDS = 2100;
+    const uint32_t MAX_STARS  = 36000;
+    EawGalNode *clouds = calloc(MAX_CLOUDS, sizeof(EawGalNode));
+    EawGalNode *stars  = calloc(MAX_STARS, sizeof(EawGalNode));
+    uint32_t ci = 0, si = 0;
+    uint64_t rng = 0x57A8BA91C3E41F27ULL;
+
+    const float bar_rot = 0.42f;
+    const float cb = cosf(bar_rot), sb = sinf(bar_rot);
+
+    // 1. Deep Cosmic Sapphire/Indigo Volumetric Spiral Arm Nebula Clouds (920)
+    for (uint32_t i = 0; i < 920 && ci < MAX_CLOUDS; i++) {
+        int arm = (int)(i % 4);
+        int major = (arm % 2 == 0);
+        float t = powf(gal_rand(&rng), 0.72f);
+        float r = 16.0f + t * (major ? 122.0f : 104.0f);
+        float base_ang = (float)arm * 1.5707963f + 2.35f * logf(1.0f + r / 12.5f);
+        float ang = base_ang + gal_gauss(&rng) * (0.28f + t * 0.34f);
+        float y = gal_gauss(&rng) * (3.4f * (1.0f - t * 0.42f));
+        float cool = gal_rand(&rng);
+        clouds[ci++] = (EawGalNode){
+            cosf(ang) * r, y, sinf(ang) * r,
+            12.0f + gal_rand(&rng) * 18.0f,
+            0.05f + cool * 0.08f, 0.14f + cool * 0.18f, 0.42f + cool * 0.28f,
+            (major ? 0.095f : 0.068f) * (1.0f - t * 0.48f),
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 2. Delicate H-II Star-Forming Rose/Violet Pockets along Spiral Ridges (310)
+    for (uint32_t i = 0; i < 310 && ci < MAX_CLOUDS; i++) {
+        int arm = (int)(i % 4);
+        float t = 0.16f + powf(gal_rand(&rng), 0.85f) * 0.80f;
+        float r = 20.0f + t * 106.0f;
+        float base_ang = (float)arm * 1.5707963f + 2.35f * logf(1.0f + r / 12.5f);
+        float ang = base_ang + gal_gauss(&rng) * 0.18f;
+        float y = gal_gauss(&rng) * 2.2f;
+        float rose = gal_rand(&rng);
+        clouds[ci++] = (EawGalNode){
+            cosf(ang) * r, y, sinf(ang) * r,
+            6.0f + gal_rand(&rng) * 8.5f,
+            0.52f + rose * 0.24f, 0.11f + rose * 0.10f, 0.32f + (1.0f - rose) * 0.24f,
+            0.095f * (1.0f - t * 0.40f),
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 3. Dark Absorbing Cosmic Dust Filaments carving dramatic rifts inside every spiral arm (600)
+    for (uint32_t i = 0; i < 600 && ci < MAX_CLOUDS; i++) {
+        int arm = (int)(i % 4);
+        float t = powf(gal_rand(&rng), 0.80f);
+        float r = 11.0f + t * 104.0f;
+        float base_ang = (float)arm * 1.5707963f + 2.35f * logf(1.0f + r / 12.5f) - 0.14f;
+        float ang = base_ang + gal_gauss(&rng) * 0.11f;
+        float y = gal_gauss(&rng) * 1.9f;
+        clouds[ci++] = (EawGalNode){
+            cosf(ang) * r, y, sinf(ang) * r,
+            6.5f + gal_rand(&rng) * 9.5f,
+            0.003f, 0.005f, 0.012f,
+            0.48f + gal_rand(&rng) * 0.26f,
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 4. Controlled Warm Champagne-Gold Galactic Core Bar & Bulge Clouds (270 — rich glow, never blown-out white!)
+    for (uint32_t i = 0; i < 270 && ci < MAX_CLOUDS; i++) {
+        float t = powf(gal_rand(&rng), 1.40f);
+        float lx = gal_gauss(&rng) * (29.0f * (0.22f + t));
+        float lz = gal_gauss(&rng) * (13.0f * (0.22f + t));
+        float px = lx * cb - lz * sb;
+        float pz = lx * sb + lz * cb;
+        float r = sqrtf(px * px + pz * pz);
+        float y = gal_gauss(&rng) * (6.2f * expf(-r * 0.048f) + 1.1f);
+        float core_k = expf(-r * r / 240.0f);
+        clouds[ci++] = (EawGalNode){
+            px, y, pz,
+            8.0f + (1.0f - core_k) * 13.5f,
+            0.78f, 0.56f + core_k * 0.18f, 0.30f + core_k * 0.28f,
+            0.055f + core_k * 0.075f,
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 5. Galactic Bar & Core Bulge Ultra-Fine 3D Stars (5,200)
+    for (uint32_t i = 0; i < 5200 && si < MAX_STARS; i++) {
+        float u = powf(gal_rand(&rng), 1.35f);
+        float lx = gal_gauss(&rng) * (32.0f * (0.16f + u));
+        float lz = gal_gauss(&rng) * (15.0f * (0.16f + u));
+        float px = lx * cb - lz * sb;
+        float pz = lx * sb + lz * cb;
+        float r = sqrtf(px * px + pz * pz);
+        float y = gal_gauss(&rng) * (9.0f * expf(-r * 0.058f) + 1.0f);
+        float ck = expf(-r * r / 290.0f);
+        float temp = gal_rand(&rng);
+        float sr = 0.96f;
+        float sg = 0.76f + 0.16f * ck + 0.08f * temp;
+        float sb_c = 0.46f + 0.34f * ck + 0.12f * temp;
+        stars[si++] = (EawGalNode){
+            px, y, pz,
+            0.26f + powf(gal_rand(&rng), 3.6f) * 0.55f,
+            sr, fminf(1.0f, sg), fminf(1.0f, sb_c),
+            0.16f + 0.24f * ck,
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 6. Four Grand Organic Logarithmic Spiral Arms — 24,500 Ultra-Fine Misty 3D Pinpoint Stars
+    for (uint32_t i = 0; i < 24500 && si < MAX_STARS; i++) {
+        int arm = (int)(i % 4);
+        int major = (arm % 2 == 0);
+        float t = powf(gal_rand(&rng), 0.70f);
+        float r = 11.0f + t * (major ? 128.0f : 110.0f);
+        // Subtle organic spur perturbation so arms feel organic & feathery instead of rigid ribbons
+        float spur = ((i % 7) == 0) ? (0.36f * (gal_rand(&rng) - 0.5f)) : 0.0f;
+        float base_ang = (float)arm * 1.5707963f + 2.35f * logf(1.0f + r / 12.5f) + spur;
+        float spread = gal_gauss(&rng) * (0.26f + t * 0.36f);
+        float ang = base_ang + spread;
+        float y = gal_gauss(&rng) * (4.0f * expf(-r * 0.015f) + 0.9f);
+        float young = (spread > -0.06f && spread < 0.16f) ? gal_rand(&rng) : (gal_rand(&rng) * 0.52f);
+        float sr, sg, sb_c;
+        if (young > 0.55f) {
+            sr = 0.56f; sg = 0.78f; sb_c = 1.00f;
+        } else if (young > 0.25f) {
+            sr = 0.88f; sg = 0.93f; sb_c = 1.00f;
+        } else if (young > 0.10f) {
+            sr = 1.00f; sg = 0.86f; sb_c = 0.64f;
+        } else {
+            sr = 1.00f; sg = 0.60f; sb_c = 0.40f;
+        }
+        float bright = powf(gal_rand(&rng), 3.4f);
+        stars[si++] = (EawGalNode){
+            cosf(ang) * r, y, sinf(ang) * r,
+            0.22f + bright * 0.62f,
+            sr, sg, sb_c,
+            (0.14f + 0.58f * bright) * (1.0f - t * 0.38f),
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 7. Disc Fill & Inter-Arm Star Dust (3,500 soft faint stars unifying the galaxy disc naturally)
+    for (uint32_t i = 0; i < 3500 && si < MAX_STARS; i++) {
+        float t = powf(gal_rand(&rng), 0.75f);
+        float r = 10.0f + t * 120.0f;
+        float ang = gal_rand(&rng) * 6.2831853f;
+        float y = gal_gauss(&rng) * (3.5f * (1.0f - t * 0.4f));
+        float c = gal_rand(&rng);
+        stars[si++] = (EawGalNode){
+            cosf(ang) * r, y, sinf(ang) * r,
+            0.20f + powf(gal_rand(&rng), 3.5f) * 0.42f,
+            0.70f + c * 0.28f, 0.78f + c * 0.16f, 0.96f - c * 0.24f,
+            (0.12f + gal_rand(&rng) * 0.22f) * (1.0f - t * 0.45f),
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    // 8. 3D Outer Galactic Halo Stars for Deep Camera Orbit Parallax (2,800)
+    for (uint32_t i = 0; i < 2800 && si < MAX_STARS; i++) {
+        float r = 18.0f + powf(gal_rand(&rng), 0.65f) * 165.0f;
+        float ang = gal_rand(&rng) * 6.2831853f;
+        float y = gal_gauss(&rng) * (20.0f + r * 0.13f);
+        float c = gal_rand(&rng);
+        stars[si++] = (EawGalNode){
+            cosf(ang) * r, y, sinf(ang) * r,
+            0.20f + powf(gal_rand(&rng), 3.2f) * 0.48f,
+            0.74f + c * 0.24f, 0.80f + c * 0.16f, 0.96f - c * 0.22f,
+            0.18f + gal_rand(&rng) * 0.36f,
+            gal_rand(&rng), 0.0f, 0.0f, 0.0f
+        };
+    }
+
+    g_gal_cloud_buf = [g_device newBufferWithBytes:clouds length:ci * sizeof(EawGalNode) options:MTLResourceStorageModeShared];
+    g_gal_cloud_count = ci;
+    g_gal_star_buf = [g_device newBufferWithBytes:stars length:si * sizeof(EawGalNode) options:MTLResourceStorageModeShared];
+    g_gal_star_count = si;
+    free(clouds);
+    free(stars);
+}
+
 uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, uint32_t h) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -1901,6 +2203,8 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
         // 4x MSAA Scene Pipelines + 2048px Directional Shadow Map Pipeline + 1x Portrait Pipeline
         g_shadow_pso = make_pso(lib, @"shadow_vs", nil, MTLPixelFormatInvalid, YES, 0, 1);
         g_bg_pso = make_pso(lib, @"bg_vs", @"bg_fs", MTLPixelFormatRGBA16Float, YES, 0, 4);
+        g_gal_cloud_pso = make_pso(lib, @"gal_vs", @"gal_cloud_fs", MTLPixelFormatRGBA16Float, YES, 1, 4);
+        g_gal_star_pso = make_pso(lib, @"gal_vs", @"gal_star_fs", MTLPixelFormatRGBA16Float, YES, 2, 4);
         g_mesh_pso = make_pso(lib, @"mesh_vs", @"mesh_fs", MTLPixelFormatRGBA16Float, YES, 0, 4);
         g_mesh_1x_pso = make_pso(lib, @"mesh_vs", @"mesh_fs", MTLPixelFormatBGRA8Unorm, YES, 0, 1);
         g_trans_pso = make_pso(lib, @"mesh_vs", @"mesh_fs", MTLPixelFormatRGBA16Float, YES, 1, 4);
@@ -1934,6 +2238,7 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
         g_portrait_atlas = g_black_tex;
 
         build_font_atlas();
+        build_3d_galaxy();
         build_emblem_atlas();
         init_audio();
 
@@ -2167,6 +2472,21 @@ void eaw_mac_render(
         [enc setFragmentTexture:g_sky_tex atIndex:0];
         [enc setFragmentTexture:g_galaxy_tex atIndex:1];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+
+        // Living 3D Rotating Galaxy (24,000+ GPU-instanced volumetric clouds, dark dust rifts & orbiting stars!)
+        if (uniforms->mode_2d != 0u && g_gal_cloud_buf && g_gal_star_buf) {
+            [enc setDepthStencilState:g_depth_read];
+            [enc setRenderPipelineState:g_gal_cloud_pso];
+            [enc setVertexBuffer:g_gal_cloud_buf offset:0 atIndex:0];
+            [enc setVertexBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:1];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:g_gal_cloud_count];
+
+            [enc setRenderPipelineState:g_gal_star_pso];
+            [enc setVertexBuffer:g_gal_star_buf offset:0 atIndex:0];
+            [enc setVertexBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:1];
+            [enc setFragmentBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:g_gal_star_count];
+        }
 
         if (g_mesh_vbuf && instances && inst_len > 0) {
             [enc setRenderPipelineState:g_mesh_pso];
