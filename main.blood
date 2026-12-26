@@ -491,6 +491,20 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
             }
             app.camera.target = Vec3.zero()
             app.camera.distance = 220.0
+        } else if m == "clash" {
+            app.start_skirmish()
+            let isd = app.battle.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-42.0, 0.0, -8.0), HALF_PI, false, false)
+            let mc80 = app.battle.spawn_ship(.MonCalamari, .Rebels, Vec3.new(44.0, 0.0, 8.0), -HALF_PI, false, false)
+            app.battle.select_all_combat()
+            app.battle.issue_attack_order(mc80, .Some(0))
+            if app.battle.find_ship_idx(isd) is .Some(ii) { app.battle.ships[ii].selected = true }
+            for _ in 0..85 {
+                app.battle.step(0.033)
+                app.ai.step(mut app.battle, 0.033)
+            }
+            app.camera.target = Vec3.zero()
+            app.camera.distance = 148.0
+            app.camera.pitch = 0.52
         } else if m == "galactic" {
             app.start_galactic()
         }
