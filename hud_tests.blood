@@ -1,0 +1,27 @@
+namespace eaw
+
+test "main menu hud registers clickable buttons" {
+    let h = HudFrame.new()
+    build_main_menu_hud(mut h, 1280.0, 800.0, .Empire, .Endor, 0.0, 0.0)
+    assert h.buttons.len() == 8
+    assert !h.rects.is_empty()
+    assert !h.texts.is_empty()
+}
+
+test "battle hud builds minimap, reinforcement cards, and inspector" {
+    let b = BattleState.new_skirmish(.Endor, .Empire, 5)
+    let cam = Camera.default_battle()
+    let vp = cam.view_proj(1280.0, 800.0)
+    let h = HudFrame.new()
+    b.select_all_combat()
+    build_battle_hud(mut h, b, cam, vp, 1280.0, 800.0, 400.0, 400.0, false, 0.0, 0.0, false)
+    assert h.buttons.len() >= 6
+    assert h.in_minimap(h.minimap_x + 20.0, h.minimap_y + 20.0)
+}
+
+test "galactic hud builds planets and shipyard controls" {
+    let g = GalacticState.new(.Empire, 9)
+    let h = HudFrame.new()
+    build_galactic_hud(mut h, g, 1280.0, 800.0, 0.0, 0.0)
+    assert h.buttons.len() >= 12
+}

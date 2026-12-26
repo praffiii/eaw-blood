@@ -1,0 +1,526 @@
+/// Pure Blood tactical HUD, Main Menu, Minimap, Hardpoint Inspector, and Galactic Conquest UI layout.
+namespace eaw
+
+@derive(Copy, Eq, Show)
+pub enum UiAction {
+    None
+    PickFaction(Faction)
+    PickMap(MapId)
+    StartSkirmish
+    StartGalactic
+    Reinforce(ShipKind)
+    UpgradeTech
+    TogglePause
+    ToggleCinematic
+    ToggleMute
+    BackToMenu
+    RestartBattle
+    ReturnToGalaxy
+    GalacticSelectPlanet(u64)
+    GalacticBuildShip(ShipKind)
+    GalacticUpgradeStation
+    GalacticLaunchTo(u64)
+    GalacticTogglePause
+}
+
+@derive(Copy)
+pub struct UiButton {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub action: UiAction
+}
+
+pub struct HudFrame {
+    pub rects: Vec<HudRect>
+    pub texts: Vec<HudText>
+    pub text_bytes: Vec<u8>
+    pub buttons: Vec<UiButton>
+    pub minimap_x: f32 = 16.0
+    pub minimap_y: f32 = 0.0
+    pub minimap_size: f32 = 176.0
+}
+
+pub fn HudFrame.new() -> HudFrame {
+    HudFrame {
+        rects: Vec.with_capacity<HudRect>(256)
+        texts: Vec.with_capacity<HudText>(128)
+        text_bytes: Vec.with_capacity<u8>(2048)
+        buttons: Vec.with_capacity<UiButton>(40)
+    }
+}
+
+pub fn HudFrame.clear(mut h: HudFrame) {
+    h.rects.clear()
+    h.texts.clear()
+    h.text_bytes.clear()
+    h.buttons.clear()
+}
+
+pub fn HudFrame.rect(mut h: HudFrame, x: f32, y: f32, w: f32, hgt: f32, r: f32, g: f32, b: f32, a: f32) {
+    h.rects.push(HudRect { x, y, w, h: hgt, r, g, b, a })
+}
+
+pub fn HudFrame.panel(
+    mut h: HudFrame,
+    x: f32, y: f32, w: f32, hgt: f32,
+    r: f32, g: f32, b: f32, a: f32,
+    br: f32, bg: f32, bb: f32, ba: f32,
+) {
+    h.rects.push(HudRect { x, y, w, h: hgt, r, g, b, a, br, bg, bb, ba })
+}
+
+pub fn HudFrame.text(mut h: HudFrame, x: f32, y: f32, size: f32, align: u32, r: f32, g: f32, b: f32, a: f32, s: str) {
+    let offset = h.text_bytes.len().to_u32()
+    let raw = std.bytes.of_str(s)
+    for byte in raw {
+        h.text_bytes.push(byte)
+    }
+    h.texts.push(HudText { x, y, size, align, r, g, b, a, text_offset: offset, text_len: raw.len().to_u32() })
+}
+
+pub fn HudFrame.button(
+    mut h: HudFrame,
+    x: f32, y: f32, w: f32, hgt: f32,
+    label: str,
+    action: UiAction,
+    active: bool,
+    disabled: bool,
+    mouse_x: f32, mouse_y: f32,
+) {
+    let hover = mouse_x >= x && mouse_x <= x + w && mouse_y >= y && mouse_y <= y + hgt
+    let (r, g, b, a): (f32, f32, f32, f32) = if disabled {
+        (0.08, 0.09, 0.12, 0.72)
+    } else if active {
+        (0.18, 0.36, 0.56, 0.92)
+    } else if hover {
+        (0.16, 0.24, 0.36, 0.92)
+    } else {
+        (0.07, 0.10, 0.16, 0.86)
+    }
+    let (br, bg, bb, ba): (f32, f32, f32, f32) = if disabled {
+        (0.24, 0.26, 0.30, 0.5)
+    } else if active {
+        (0.95, 0.78, 0.25, 0.95)
+    } else if hover {
+        (0.45, 0.78, 1.0, 0.95)
+    } else {
+        (0.28, 0.44, 0.62, 0.75)
+    }
+    h.panel(x, y, w, hgt, r, g, b, a, br, bg, bb, ba)
+    let (tr, tg, tb): (f32, f32, f32) = if disabled { (0.45, 0.48, 0.52) } else if active { (1.0, 0.92, 0.55) } else { (0.92, 0.95, 1.0) }
+    h.text(x + w * 0.5, y + hgt * 0.5 - 7.0, 13.0, 1, tr, tg, tb, 1.0, label)
+    if !disabled {
+        h.buttons.push(UiButton { x, y, w, h: hgt, action })
+    }
+}
+
+pub fn HudFrame.hit_button(h: HudFrame, mx: f32, my: f32) -> UiAction {
+    // Check in reverse order so top-most overlays win
+    let i = h.buttons.len()
+    while i > 0 {
+        i = i - 1
+        let btn = h.buttons[i]
+        if mx >= btn.x && mx <= btn.x + btn.w && my >= btn.y && my <= btn.y + btn.h {
+            return btn.action
+        }
+    }
+    .None
+}
+
+pub fn HudFrame.in_minimap(h: HudFrame, mx: f32, my: f32) -> bool {
+    mx >= h.minimap_x && mx <= h.minimap_x + h.minimap_size && my >= h.minimap_y && my <= h.minimap_y + h.minimap_size
+}
+
+pub fn HudFrame.minimap_to_world(h: HudFrame, mx: f32, my: f32, map_half: f32) -> Vec3 {
+    let nx = clamp_f32((mx - h.minimap_x) / h.minimap_size, 0.0, 1.0)
+    let ny = clamp_f32((my - h.minimap_y) / h.minimap_size, 0.0, 1.0)
+    Vec3.new((nx * 2.0 - 1.0) * map_half, 0.0, (ny * 2.0 - 1.0) * map_half)
+}
+
+/// Builds the Star Wars Main Menu overlay (drawn over a live 3D fleet battle background).
+pub fn build_main_menu_hud(
+    mut h: HudFrame,
+    sw: f32, sh: f32,
+    chosen_faction: Faction,
+    chosen_map: MapId,
+    mx: f32, my: f32,
+) {
+    h.clear()
+    let panel_w: f32 = 540.0
+    let panel_h: f32 = 430.0
+    let px = (sw - panel_w) * 0.5
+    let py = (sh - panel_h) * 0.5
+
+    h.panel(px, py, panel_w, panel_h, 0.03, 0.05, 0.10, 0.84, 0.92, 0.74, 0.22, 0.90)
+    h.text(sw * 0.5, py + 24.0, 26.0, 1, 1.0, 0.84, 0.20, 1.0, "EMPIRE AT WAR")
+    h.text(sw * 0.5, py + 58.0, 13.0, 1, 0.58, 0.82, 1.0, 0.95, "BLOOD + METAL NATIVE EDITION  //  STANDALONE OFFLINE")
+
+    // Faction choice
+    h.text(px + 28.0, py + 98.0, 12.0, 0, 0.72, 0.78, 0.88, 1.0, "CHOOSE FACTION")
+    let bw = (panel_w - 72.0) * 0.5
+    h.button(px + 28.0, py + 118.0, bw, 42.0, "GALACTIC EMPIRE", .PickFaction(.Empire), chosen_faction == .Empire, false, mx, my)
+    h.button(px + 44.0 + bw, py + 118.0, bw, 42.0, "REBEL ALLIANCE", .PickFaction(.Rebels), chosen_faction == .Rebels, false, mx, my)
+
+    // Orbit map choice
+    h.text(px + 28.0, py + 178.0, 12.0, 0, 0.72, 0.78, 0.88, 1.0, "SKIRMISH ORBIT SECTOR")
+    let mw = (panel_w - 86.0) * 0.25
+    h.button(px + 28.0, py + 198.0, mw, 36.0, "ENDOR", .PickMap(.Endor), chosen_map == .Endor, false, mx, my)
+    h.button(px + 38.0 + mw, py + 198.0, mw, 36.0, "YAVIN", .PickMap(.Yavin), chosen_map == .Yavin, false, mx, my)
+    h.button(px + 48.0 + mw * 2.0, py + 198.0, mw, 36.0, "CORUSCANT", .PickMap(.Coruscant), chosen_map == .Coruscant, false, mx, my)
+    h.button(px + 58.0 + mw * 3.0, py + 198.0, mw, 36.0, "TATOOINE", .PickMap(.Tatooine), chosen_map == .Tatooine, false, mx, my)
+
+    // Launch buttons
+    h.button(px + 28.0, py + 258.0, panel_w - 56.0, 48.0, "LAUNCH 3D SPACE SKIRMISH", .StartSkirmish, true, false, mx, my)
+    h.button(px + 28.0, py + 318.0, panel_w - 56.0, 48.0, "LAUNCH GALACTIC CONQUEST", .StartGalactic, false, false, mx, my)
+
+    h.text(sw * 0.5, py + 388.0, 11.0, 1, 0.65, 0.74, 0.84, 0.9, "L-DRAG SELECT  |  R-CLICK MOVE/ATTACK  |  WASD PAN  |  Q/E ORBIT  |  SPACE PAUSE  |  C CINEMATIC")
+}
+
+/// Builds the full tactical Space Skirmish HUD + world-projected health/shield bars & hardpoint pips.
+pub fn build_battle_hud(
+    mut h: HudFrame,
+    b: BattleState,
+    cam: Camera,
+    vp: Mat4,
+    sw: f32, sh: f32,
+    mx: f32, my: f32,
+    drag_active: bool, drag_x0: f32, drag_y0: f32,
+    muted: bool,
+) {
+    h.clear()
+
+    // 1. World-projected ship health/shield bars and targetable enemy hardpoint pips
+    for s in b.ships {
+        if !s.alive || s.hyperspace_timer > 0.25 { continue }
+        if vp.project(s.pos.add(Vec3.new(0.0, s.radius * 0.75 + 4.0, 0.0)), sw, sh) is .Some(sc) {
+            if sc.x < -60.0 || sc.x > sw + 60.0 || sc.y < -40.0 || sc.y > sh + 40.0 { continue }
+            let damaged = s.hull < s.max_hull * 0.99 || s.shield < s.max_shield * 0.99
+            if s.selected || damaged || s.kind.is_capital() || s.kind.is_station() {
+                let bw: f32 = if s.kind.is_capital() || s.kind.is_station() { 54.0 } else if s.kind.is_fighter() { 22.0 } else { 36.0 }
+                let bx = sc.x - bw * 0.5
+                let by = sc.y - 10.0
+                let hull_frac = clamp_f32(s.hull / std.f32.max(1.0, s.max_hull), 0.0, 1.0)
+                let (hr, hg, hb): (f32, f32, f32) = if s.faction == b.player_faction {
+                    (0.22, 0.92, 0.42)
+                } else if s.faction == .Neutral {
+                    (0.95, 0.78, 0.22)
+                } else {
+                    (0.96, 0.26, 0.24)
+                }
+                h.rect(bx - 1.0, by - 1.0, bw + 2.0, 6.0, 0.02, 0.04, 0.08, 0.75)
+                h.rect(bx, by, bw * hull_frac, 4.0, hr, hg, hb, 0.95)
+                if s.max_shield > 0.0 {
+                    let sh_frac = clamp_f32(s.shield / s.max_shield, 0.0, 1.0)
+                    h.rect(bx - 1.0, by - 6.0, bw + 2.0, 4.0, 0.02, 0.04, 0.08, 0.75)
+                    h.rect(bx, by - 5.0, bw * sh_frac, 2.5, 0.30, 0.80, 1.0, 0.95)
+                }
+                if s.selected {
+                    h.panel(bx - 4.0, by - 9.0, bw + 8.0, 17.0, 0.0, 0.0, 0.0, 0.0, 0.32, 0.96, 0.56, 0.85)
+                }
+            }
+        }
+        // Enemy capital ship targetable hardpoint diamonds!
+        if s.faction == b.enemy_faction && !s.hardpoints.is_empty() && !cam.cinematic {
+            for hp_i in 0..s.hardpoints.len() {
+                if s.hardpoints[hp_i].destroyed { continue }
+                let wp = s.hardpoint_world_pos(hp_i)
+                if vp.project(wp, sw, sh) is .Some(psc) {
+                    if psc.x > 0.0 && psc.x < sw && psc.y > 46.0 && psc.y < sh - 120.0 {
+                        let (pr, pg, pb): (f32, f32, f32) = match s.hardpoints[hp_i].kind {
+                            .ShieldGenerator => (0.30, 0.85, 1.0)
+                            .Turbolaser => (1.0, 0.38, 0.24)
+                            .IonCannon => (0.55, 0.65, 1.0)
+                            .Engines => (1.0, 0.75, 0.20)
+                            .Hangar => (0.75, 0.95, 0.35)
+                        }
+                        h.panel(psc.x - 4.5, psc.y - 4.5, 9.0, 9.0, pr, pg, pb, 0.78, 1.0, 1.0, 1.0, 0.9)
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Left-drag green selection box
+    if drag_active {
+        let rx = std.f32.min(drag_x0, mx)
+        let ry = std.f32.min(drag_y0, my)
+        let rw = abs_f32(mx - drag_x0)
+        let rh = abs_f32(my - drag_y0)
+        if rw > 4.0 || rh > 4.0 {
+            h.panel(rx, ry, rw, rh, 0.20, 0.85, 0.45, 0.14, 0.32, 0.96, 0.56, 0.92)
+        }
+    }
+
+    // 3. Pending hyperspace reinforcement placement indicator
+    if b.pending_reinforce is .Some(rk) {
+        h.panel(mx - 18.0, my - 18.0, 36.0, 36.0, 0.25, 0.75, 1.0, 0.16, 0.45, 0.92, 1.0, 0.95)
+        h.text(mx, my - 34.0, 12.0, 1, 0.55, 0.94, 1.0, 1.0, "CLICK TO JUMP: ${rk.short_name()}")
+    }
+
+    // 4. Top command strip
+    h.panel(0.0, 0.0, sw, 42.0, 0.03, 0.05, 0.10, 0.88, 0.22, 0.40, 0.60, 0.70)
+    let creds = b.credits_of(b.player_faction)
+    let pop = b.pop_used(b.player_faction)
+    let tech = b.tech_of(b.player_faction)
+    h.text(16.0, 13.0, 14.0, 0, 1.0, 0.84, 0.22, 1.0, "${b.map.id.name()}  |  ${b.player_faction.label()}")
+    h.text(sw * 0.45, 13.0, 14.0, 1, 0.55, 0.95, 0.65, 1.0, "CREDITS: $creds   POP: $pop/${b.pop_cap}   TECH: $tech")
+
+    h.button(sw - 346.0, 6.0, 78.0, 30.0, if b.paused { "RESUME" } else { "PAUSE" }, .TogglePause, b.paused, false, mx, my)
+    h.button(sw - 262.0, 6.0, 82.0, 30.0, "CINEMA", .ToggleCinematic, cam.cinematic, false, mx, my)
+    h.button(sw - 174.0, 6.0, 76.0, 30.0, if muted { "MUTED" } else { "AUDIO" }, .ToggleMute, muted, false, mx, my)
+    h.button(sw - 92.0, 6.0, 80.0, 30.0, "MENU", .BackToMenu, false, false, mx, my)
+
+    // In cinematic mode, keep only minimal top bar!
+    if cam.cinematic && b.winner.is_none() {
+        h.text(sw * 0.5, sh - 30.0, 13.0, 1, 0.85, 0.90, 1.0, 0.85, "CINEMATIC CAMERA ACTIVE  —  PRESS [C] TO RETURN TO TACTICAL VIEW")
+        return
+    }
+
+    // 5. Bottom-left Tactical Minimap
+    let msz: f32 = 172.0
+    let mmx: f32 = 14.0
+    let mmy = sh - msz - 14.0
+    h.minimap_x = mmx
+    h.minimap_y = mmy
+    h.minimap_size = msz
+    h.panel(mmx, mmy, msz, msz, 0.02, 0.05, 0.09, 0.88, 0.30, 0.54, 0.78, 0.85)
+    // Crosshair lines
+    h.rect(mmx, mmy + msz * 0.5, msz, 1.0, 0.16, 0.28, 0.42, 0.5)
+    h.rect(mmx + msz * 0.5, mmy, 1.0, msz, 0.16, 0.28, 0.42, 0.5)
+    let half = b.map.map_half_size
+    for s in b.ships {
+        if !s.alive { continue }
+        let nx = clamp_f32((s.pos.x / half) * 0.5 + 0.5, 0.02, 0.98)
+        let ny = clamp_f32((s.pos.z / half) * 0.5 + 0.5, 0.02, 0.98)
+        let dot: f32 = if s.kind.is_station() { 7.0 } else if s.kind.is_capital() { 5.5 } else { 3.0 }
+        let (dr, dg, db): (f32, f32, f32) = if s.faction == b.player_faction {
+            (0.28, 0.96, 0.48)
+        } else if s.faction == .Neutral {
+            (0.98, 0.82, 0.24)
+        } else {
+            (0.98, 0.28, 0.26)
+        }
+        h.rect(mmx + nx * msz - dot * 0.5, mmy + ny * msz - dot * 0.5, dot, dot, dr, dg, db, 1.0)
+    }
+    // Camera target marker on minimap
+    let cnx = clamp_f32((cam.target.x / half) * 0.5 + 0.5, 0.05, 0.95)
+    let cny = clamp_f32((cam.target.z / half) * 0.5 + 0.5, 0.05, 0.95)
+    h.panel(mmx + cnx * msz - 14.0, mmy + cny * msz - 10.0, 28.0, 20.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.90, 0.35, 0.85)
+
+    // 6. Bottom-center Reinforcement Build Bar + Tech Upgrade
+    let roster = faction_roster(b.player_faction)
+    let bar_w: f32 = 610.0
+    let bar_h: f32 = 96.0
+    let bar_x = std.f32.max(mmx + msz + 14.0, (sw - bar_w) * 0.5 - 40.0)
+    let bar_y = sh - bar_h - 14.0
+    h.panel(bar_x, bar_y, bar_w, bar_h, 0.03, 0.05, 0.10, 0.88, 0.26, 0.46, 0.68, 0.80)
+    h.text(bar_x + 12.0, bar_y + 7.0, 11.0, 0, 0.68, 0.84, 1.0, 0.95, "HYPERSPACE REINFORCEMENTS  (CLICK CARD THEN CLICK SPACE)")
+
+    let card_w: f32 = 92.0
+    for idx in 0..5 {
+        let kind = roster[idx]
+        let sp = ship_spec(kind)
+        let cx = bar_x + 10.0 + idx.to_f64().to_f32() * (card_w + 6.0)
+        let cy = bar_y + 24.0
+        let locked = tech < sp.tech_req
+        let can_afford = creds >= sp.cost && (pop + sp.pop <= b.pop_cap) && !locked
+        let is_pending = b.pending_reinforce == .Some(kind)
+        let lbl = if locked { "${kind.short_name()} T${sp.tech_req}" } else { "${kind.short_name()} ${sp.cost}" }
+        h.button(cx, cy, card_w, 60.0, lbl, .Reinforce(kind), is_pending, !can_afford, mx, my)
+    }
+
+    // Station Tech Upgrade button
+    let up_x = bar_x + 10.0 + 5.0 * (card_w + 6.0)
+    let up_cost = tech_upgrade_cost(tech)
+    let up_disabled = tech >= 4 || !b.station_alive(b.player_faction) || creds < up_cost
+    let up_label = if tech >= 4 { "MAX TECH" } else { "TECH ${tech + 1}\n${up_cost}" }
+    h.button(up_x, bar_y + 24.0, 98.0, 60.0, if tech >= 4 { "TECH MAX" } else { "TECH+${up_cost}" }, .UpgradeTech, false, up_disabled, mx, my)
+
+    // 7. Bottom-right Selected Ship & Hardpoints Inspector
+    let insp_w: f32 = 248.0
+    let insp_h: f32 = 152.0
+    let insp_x = sw - insp_w - 14.0
+    let insp_y = sh - insp_h - 14.0
+    h.panel(insp_x, insp_y, insp_w, insp_h, 0.03, 0.05, 0.10, 0.88, 0.26, 0.46, 0.68, 0.80)
+    if b.primary_selected_idx() is .Some(sidx) {
+        let sel = b.ships[sidx]
+        h.text(insp_x + 10.0, insp_y + 10.0, 13.0, 0, 1.0, 0.88, 0.35, 1.0, sel.kind.name())
+        let hp_i = sel.hull.to_u64()
+        let mhp_i = sel.max_hull.to_u64()
+        let sh_i = sel.shield.to_u64()
+        let msh_i = sel.max_shield.to_u64()
+        h.text(insp_x + 10.0, insp_y + 30.0, 11.0, 0, 0.35, 0.95, 0.55, 1.0, "HULL: $hp_i / $mhp_i")
+        h.text(insp_x + 10.0, insp_y + 46.0, 11.0, 0, 0.38, 0.84, 1.0, 1.0, "SHLD: $sh_i / $msh_i")
+        if !sel.hardpoints.is_empty() {
+            h.text(insp_x + 10.0, insp_y + 66.0, 11.0, 0, 0.72, 0.80, 0.90, 1.0, "SUBSYSTEMS:")
+            for hi in 0..sel.hardpoints.len() {
+                if hi >= 6 { break }
+                let hp = sel.hardpoints[hi]
+                let row = (hi / 2).to_f64().to_f32()
+                let col = (hi % 2).to_f64().to_f32()
+                let hx = insp_x + 10.0 + col * 116.0
+                let hy = insp_y + 84.0 + row * 20.0
+                let (cr, cg, cb): (f32, f32, f32) = if hp.destroyed { (0.85, 0.22, 0.22) } else { (0.45, 0.95, 0.65) }
+                let st = if hp.destroyed { "OUT" } else { "OK" }
+                h.text(hx, hy, 10.0, 0, cr, cg, cb, 1.0, "${hp.kind.label()}: $st")
+            }
+        } else {
+            h.text(insp_x + 10.0, insp_y + 72.0, 11.0, 0, 0.70, 0.78, 0.88, 0.9, "RIGHT-CLICK ENEMY HARDPOINT")
+            h.text(insp_x + 10.0, insp_y + 88.0, 11.0, 0, 0.70, 0.78, 0.88, 0.9, "OR SPACE TO MOVE / FOCUS FIRE")
+        }
+    } else {
+        h.text(insp_x + 10.0, insp_y + 12.0, 12.0, 0, 0.72, 0.82, 0.94, 1.0, "TACTICAL COMMAND")
+        h.text(insp_x + 10.0, insp_y + 38.0, 11.0, 0, 0.62, 0.72, 0.82, 0.9, "DRAG BOX: SELECT FLEET")
+        h.text(insp_x + 10.0, insp_y + 56.0, 11.0, 0, 0.62, 0.72, 0.82, 0.9, "R-CLICK: MOVE OR ATTACK")
+        h.text(insp_x + 10.0, insp_y + 74.0, 11.0, 0, 0.62, 0.72, 0.82, 0.9, "R-CLICK PIP: TARGET HARDPOINT")
+        h.text(insp_x + 10.0, insp_y + 92.0, 11.0, 0, 0.62, 0.72, 0.82, 0.9, "CTRL+1..9: SET SQUAD GROUP")
+        h.text(insp_x + 10.0, insp_y + 110.0, 11.0, 0, 0.62, 0.72, 0.82, 0.9, "A: SELECT ALL  |  C: CINEMA")
+    }
+
+    // 8. Victory / Defeat overlay
+    if b.winner is .Some(win) {
+        let vw: f32 = 420.0
+        let vh: f32 = 220.0
+        let vx = (sw - vw) * 0.5
+        let vy = (sh - vh) * 0.5
+        let player_won = win == b.player_faction
+        let (tr, tg, tb): (f32, f32, f32) = if player_won { (1.0, 0.86, 0.24) } else { (1.0, 0.30, 0.26) }
+        h.panel(vx, vy, vw, vh, 0.03, 0.05, 0.11, 0.94, tr, tg, tb, 0.95)
+        h.text(sw * 0.5, vy + 28.0, 26.0, 1, tr, tg, tb, 1.0, if player_won { "VICTORY!" } else { "DEFEAT" })
+        h.text(sw * 0.5, vy + 68.0, 13.0, 1, 0.88, 0.92, 0.98, 1.0, "${win.label()} CONTROLS THE SECTOR")
+        h.text(sw * 0.5, vy + 96.0, 12.0, 1, 0.68, 0.78, 0.88, 1.0, "IMPERIAL KILLS: ${b.kills_empire}   |   REBEL KILLS: ${b.kills_rebels}")
+        if b.is_galactic_battle {
+            h.button(vx + 60.0, vy + 142.0, vw - 120.0, 44.0, "RETURN TO GALAXY MAP", .ReturnToGalaxy, true, false, mx, my)
+        } else {
+            h.button(vx + 28.0, vy + 142.0, 172.0, 44.0, "PLAY AGAIN", .RestartBattle, true, false, mx, my)
+            h.button(vx + 220.0, vy + 142.0, 172.0, 44.0, "MAIN MENU", .BackToMenu, false, false, mx, my)
+        }
+    }
+}
+
+/// Builds the Galactic Conquest Star Map UI + clickable planets, fleet shipyard, and hyperspace invasion buttons.
+pub fn build_galactic_hud(
+    mut h: HudFrame,
+    g: GalacticState,
+    sw: f32, sh: f32,
+    mx: f32, my: f32,
+) {
+    h.clear()
+    let map_h = sh - 178.0
+
+    // Top bar
+    h.panel(0.0, 0.0, sw, 44.0, 0.03, 0.05, 0.10, 0.92, 0.92, 0.74, 0.22, 0.85)
+    let creds = g.credits_of(g.player_faction)
+    h.text(16.0, 14.0, 15.0, 0, 1.0, 0.84, 0.22, 1.0, "GALACTIC CONQUEST  //  ${g.player_faction.label()}")
+    h.text(sw * 0.50, 14.0, 14.0, 1, 0.55, 0.95, 0.65, 1.0, "DAY ${g.day}   |   CREDITS: $creds")
+    h.button(sw - 196.0, 7.0, 88.0, 30.0, if g.paused { "RESUME" } else { "PAUSE" }, .GalacticTogglePause, g.paused, false, mx, my)
+    h.button(sw - 100.0, 7.0, 86.0, 30.0, "MENU", .BackToMenu, false, false, mx, my)
+
+    // Draw hyperspace lanes as thin angled/stepped connector ticks via rects (actual lines also drawn via 2D beams!)
+    for l in g.lanes {
+        let pa = g.planets[l.a]
+        let pb = g.planets[l.b]
+        let ax = pa.x * sw
+        let ay = 52.0 + pa.y * (map_h - 60.0)
+        let bx = pb.x * sw
+        let by = 52.0 + pb.y * (map_h - 60.0)
+        let steps: u64 = 18
+        for k in 1..steps {
+            let t = k.to_f64().to_f32() / steps.to_f64().to_f32()
+            let px = lerp_f32(ax, bx, t)
+            let py = lerp_f32(ay, by, t)
+            let hi = l.a == g.selected_planet || l.b == g.selected_planet
+            h.rect(px - 1.5, py - 1.5, 3.0, 3.0, if hi { 0.45 } else { 0.22 }, if hi { 0.85 } else { 0.36 }, if hi { 1.0 } else { 0.54 }, if hi { 0.9 } else { 0.45 })
+        }
+    }
+
+    // Draw active hyperspace fleet transits
+    for tr in g.transits {
+        let pa = g.planets[tr.info.from_idx]
+        let pb = g.planets[tr.info.to_idx]
+        let ax = pa.x * sw
+        let ay = 52.0 + pa.y * (map_h - 60.0)
+        let bx = pb.x * sw
+        let by = 52.0 + pb.y * (map_h - 60.0)
+        let tx = lerp_f32(ax, bx, tr.info.progress)
+        let ty = lerp_f32(ay, by, tr.info.progress)
+        let (cr, cg, cb): (f32, f32, f32) = if tr.info.faction == .Empire { (0.38, 0.82, 1.0) } else { (1.0, 0.38, 0.28) }
+        h.panel(tx - 8.0, ty - 8.0, 16.0, 16.0, cr, cg, cb, 0.95, 1.0, 1.0, 1.0, 1.0)
+    }
+
+    // Draw planets
+    for i in 0..g.planets.len() {
+        let p = g.planets[i]
+        let px = p.x * sw
+        let py = 52.0 + p.y * (map_h - 60.0)
+        let sel = i == g.selected_planet
+        let conn = g.are_connected(g.selected_planet, i)
+        let (br, bg, bb): (f32, f32, f32) = match p.owner {
+            .Empire => (0.35, 0.78, 1.0)
+            .Rebels => (1.0, 0.36, 0.24)
+            .Neutral => (0.95, 0.80, 0.28)
+        }
+        let sz: f32 = if sel { 42.0 } else { 34.0 }
+        h.panel(px - sz * 0.5, py - sz * 0.5, sz, sz, p.r * 0.65, p.g * 0.65, p.b * 0.65, 0.95, if sel { 1.0 } else { br }, if sel { 0.92 } else { bg }, if sel { 0.30 } else { bb }, 1.0)
+        h.text(px, py + sz * 0.5 + 4.0, 11.0, 1, 0.92, 0.96, 1.0, 1.0, p.name)
+        let e_n = p.emp_fleet.len()
+        let r_n = p.reb_fleet.len()
+        if e_n > 0 {
+            h.text(px - 22.0, py - sz * 0.5 - 15.0, 10.0, 1, 0.45, 0.86, 1.0, 1.0, "IMP:$e_n")
+        }
+        if r_n > 0 {
+            h.text(px + 22.0, py - sz * 0.5 - 15.0, 10.0, 1, 1.0, 0.48, 0.36, 1.0, "REB:$r_n")
+        }
+        h.buttons.push(UiButton { x: px - 26.0, y: py - 26.0, w: 52.0, h: 52.0, action: .GalacticSelectPlanet(i) })
+        // Quick invasion/move button on connected worlds if player has a fleet at selected_planet
+        let sp = g.planets[g.selected_planet]
+        let has_fleet = if g.player_faction == .Empire { !sp.emp_fleet.is_empty() } else { !sp.reb_fleet.is_empty() }
+        if conn && has_fleet {
+            let lbl = if p.owner == g.player_faction { "MOVE" } else { "INVADE" }
+            h.button(px - 32.0, py + sz * 0.5 + 18.0, 64.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+        }
+    }
+
+    // Bottom Planet Command & Shipyard panel
+    let py0 = sh - 168.0
+    h.panel(12.0, py0, sw - 24.0, 156.0, 0.03, 0.05, 0.10, 0.92, 0.28, 0.48, 0.70, 0.85)
+    let cur = g.planets[g.selected_planet]
+    h.text(28.0, py0 + 12.0, 16.0, 0, 1.0, 0.86, 0.25, 1.0, "${cur.name}  //  ${cur.owner.label()}")
+    h.text(28.0, py0 + 36.0, 12.0, 0, 0.72, 0.84, 0.95, 1.0, "INCOME: +${cur.income}/DAY   |   ORBITAL STATION LEVEL: ${cur.station_level}/3")
+    let my_count = if g.player_faction == .Empire { cur.emp_fleet.len() } else { cur.reb_fleet.len() }
+    let en_count = if g.player_faction == .Empire { cur.reb_fleet.len() } else { cur.emp_fleet.len() }
+    h.text(28.0, py0 + 56.0, 12.0, 0, 0.45, 0.95, 0.65, 1.0, "YOUR GARRISON FLEET: $my_count SHIPS   |   HOSTILE FLEET: $en_count SHIPS")
+
+    // Shipyard build buttons (when player controls selected planet)
+    if cur.owner == g.player_faction {
+        let roster = faction_roster(g.player_faction)
+        for idx in 0..5 {
+            let kind = roster[idx]
+            let spec = ship_spec(kind)
+            let bx = 28.0 + idx.to_f64().to_f32() * 124.0
+            let locked = cur.station_level < spec.tech_req
+            let disabled = locked || creds < spec.cost
+            let lbl = if locked { "${kind.short_name()} LV${spec.tech_req}" } else { "BUILD ${kind.short_name()} ${spec.cost}" }
+            h.button(bx, py0 + 88.0, 118.0, 50.0, lbl, .GalacticBuildShip(kind), false, disabled, mx, my)
+        }
+        let up_cost = tech_upgrade_cost(cur.station_level)
+        let up_dis = cur.station_level >= 3 || creds < up_cost
+        h.button(28.0 + 5.0 * 124.0, py0 + 88.0, 150.0, 50.0, if cur.station_level >= 3 { "STATION MAX" } else { "UPGRADE LV${cur.station_level + 1} ($up_cost)" }, .GalacticUpgradeStation, false, up_dis, mx, my)
+    } else {
+        h.text(28.0, py0 + 96.0, 13.0, 0, 0.92, 0.68, 0.35, 1.0, "SELECT ONE OF YOUR WORLDS WITH A FLEET, THEN CLICK [INVADE] ON A CONNECTED HOSTILE PLANET.")
+    }
+
+    // Galactic victory overlay
+    if g.campaign_winner is .Some(win) {
+        let vw: f32 = 440.0
+        let vh: f32 = 190.0
+        let vx = (sw - vw) * 0.5
+        let vy = (sh - vh) * 0.5
+        h.panel(vx, vy, vw, vh, 0.03, 0.05, 0.11, 0.95, 1.0, 0.85, 0.24, 0.95)
+        h.text(sw * 0.5, vy + 32.0, 24.0, 1, 1.0, 0.86, 0.24, 1.0, "GALACTIC VICTORY!")
+        h.text(sw * 0.5, vy + 74.0, 14.0, 1, 0.90, 0.95, 1.0, 1.0, "${win.label()} RULES THE GALAXY!")
+        h.button(vx + 110.0, vy + 120.0, 220.0, 44.0, "MAIN MENU", .BackToMenu, true, false, mx, my)
+    }
+}
