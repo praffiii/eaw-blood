@@ -4,6 +4,9 @@ namespace eaw
 pub const INST_FLAG_SELECTED: u32 = 1
 pub const INST_FLAG_SHIELD: u32 = 2
 pub const INST_FLAG_PLANET: u32 = 4
+pub const INST_FLAG_RING: u32 = 8
+pub const INST_FLAG_ROCK: u32 = 16
+pub const INST_FLAG_CAPITAL: u32 = 32
 
 @repr(C) @derive(Copy)
 pub struct FrameUniforms {
@@ -12,6 +15,10 @@ pub struct FrameUniforms {
     pub eye_y: f32 = 80.0
     pub eye_z: f32 = 160.0
     pub time: f32 = 0.0
+    pub fwd_x: f32 = 0.0
+    pub fwd_y: f32 = -0.5
+    pub fwd_z: f32 = -0.866
+    pub tan_half_fov: f32 = 0.46
     pub nebula_r: f32 = 0.06
     pub nebula_g: f32 = 0.09
     pub nebula_b: f32 = 0.14
