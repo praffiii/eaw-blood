@@ -20,7 +20,7 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/eaw-blood.icns"
 rm -rf "$icons"
 
 # Compile optimized native Blood + Metal binary
-blood build eaw.main --opt -o "$app/Contents/MacOS/eaw-blood"
+blood build eaw.main --release -o "$app/Contents/MacOS/eaw-blood"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
