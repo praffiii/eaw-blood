@@ -14,3 +14,23 @@ test "audio synth produces non-zero bounded PCM samples" {
     }
     assert peak > 0.05
 }
+
+test "real star wars sfx.eawa soundbank loads and mixes cleanly" {
+    provide { std.sys.SystemFs } {
+        let synth = AudioSynth.new()
+        assert synth.load_soundbank("assets")
+        assert synth.has_samples
+        assert synth.clips.len() == 12
+        synth.trigger(.Turbolaser)
+        synth.trigger(.TieScreech)
+        let buf = Vec.filled<f32>(1024, 0.0)
+        synth.mix(mut buf)
+        let peak: f32 = 0.0
+        for x in buf {
+            let ax = abs_f32(x)
+            assert ax <= 1.0
+            if ax > peak { peak = ax }
+        }
+        assert peak > 0.02
+    }
+}

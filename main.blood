@@ -512,6 +512,9 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
     MacEngine.upload_meshes(mesh_lib.vertices, mesh_lib.ranges)
 
     let app = AppState.new()
+    if !asset_path.is_empty() {
+        let _ = app.audio.load_soundbank(asset_path)
+    }
     if std.sys.Env.var("EAW_START_MODE") is .Some(m) {
         if m == "clash" {
             app.chosen_faction = .Empire
@@ -704,6 +707,14 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
             }
         }
+
+        // Keep orchestral Star Wars music synced to current mode/era & mute state
+        let music_track: u32 = match app.mode {
+            .MainMenu => 0
+            .SpaceBattle => if app.battle.era == .CloneWars { 2 } else { 1 }
+            .GalacticMap => 3
+        }
+        MacEngine.set_music(music_track, if app.audio.muted { 1 } else { 0 })
 
         let want_samples = clamp_f32(dt * AUDIO_SAMPLE_RATE, 256.0, 1024.0).to_u64()
         let slice = app.audio_chunk.slice_mut(0, want_samples)

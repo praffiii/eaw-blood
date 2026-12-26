@@ -6,6 +6,7 @@
 //   - Live Offscreen 3D Studio Ship Portrait Atlas (25 real ships photographed by our PBR Metal engine at startup!)
 //   - Crisp CoreGraphics Vector Faction Emblems (Empire Cog, Rebel Starbird, Republic 8-Spoke Crest, CIS Hex Crest)
 //   - 2-Tier HDR Separable Gaussian Bloom + ACES Filmic Tone Mapping + DIN Alternate Bold Retina Typography
+#import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -1032,6 +1033,9 @@ static id<MTLTexture> g_sky_tex = nil;
 static id<MTLTexture> g_ship_diff[26];
 static id<MTLTexture> g_ship_em[26];
 static id<MTLTexture> g_planet_tex[6];
+static AVAudioPlayer *g_music_players[4] = { nil, nil, nil, nil };
+static int32_t g_active_music = -1;
+static uint32_t g_music_muted = 0;
 
 static id<MTLBuffer> g_mesh_vbuf = nil;
 static EawMeshRange *g_mesh_ranges = NULL;
@@ -1562,6 +1566,47 @@ void eaw_mac_load_textures(const uint8_t *dir_bytes, size_t dir_len) {
         }
         id<MTLTexture> sky = load_image_texture([tdir stringByAppendingPathComponent:@"space_skybox.jpg"], YES);
         if (sky) g_sky_tex = sky;
+
+        // Preload seamless looping Star Wars orchestral music tracks (0=Menu, 1=Battle, 2=Clone Wars, 3=Galactic)
+        NSString *adir = [base stringByAppendingPathComponent:@"audio"];
+        NSString *mnames[4] = { @"music_menu.m4a", @"music_battle.m4a", @"music_clonewars.m4a", @"music_galactic.m4a" };
+        for (int i = 0; i < 4; i++) {
+            NSString *mp = [adir stringByAppendingPathComponent:mnames[i]];
+            if ([[NSFileManager defaultManager] fileExistsAtPath:mp]) {
+                NSURL *url = [NSURL fileURLWithPath:mp];
+                NSError *merr = nil;
+                AVAudioPlayer *pl = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&merr];
+                if (pl) {
+                    pl.numberOfLoops = -1;
+                    pl.volume = (i == 1 || i == 2) ? 0.30f : 0.38f;
+                    [pl prepareToPlay];
+                    g_music_players[i] = pl;
+                }
+            }
+        }
+    }
+}
+
+void eaw_mac_set_music(uint32_t track_id, uint32_t muted) {
+    @autoreleasepool {
+        if (getenv("EAW_SMOKE_FRAMES") != NULL) return;
+        if (track_id >= 4u) track_id = 0u;
+        if (muted != g_music_muted) {
+            g_music_muted = muted;
+            if (g_active_music >= 0 && g_active_music < 4 && g_music_players[g_active_music]) {
+                if (muted) [g_music_players[g_active_music] pause];
+                else [g_music_players[g_active_music] play];
+            }
+        }
+        if ((int32_t)track_id == g_active_music) return;
+        if (g_active_music >= 0 && g_active_music < 4 && g_music_players[g_active_music]) {
+            [g_music_players[g_active_music] stop];
+            g_music_players[g_active_music].currentTime = 0.0;
+        }
+        g_active_music = (int32_t)track_id;
+        if (!g_music_muted && g_music_players[track_id]) {
+            [g_music_players[track_id] play];
+        }
     }
 }
 
@@ -2045,6 +2090,13 @@ void eaw_mac_render(
 
 void eaw_mac_shutdown(void) {
     @autoreleasepool {
+        for (int i = 0; i < 4; i++) {
+            if (g_music_players[i]) {
+                [g_music_players[i] stop];
+                g_music_players[i] = nil;
+            }
+        }
+        g_active_music = -1;
         if (g_audio_queue) {
             AudioQueueStop(g_audio_queue, true);
             AudioQueueDispose(g_audio_queue, true);

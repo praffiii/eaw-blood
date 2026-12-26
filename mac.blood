@@ -17,5 +17,6 @@ pub extern service MacEngine {
         text_bytes: [u8],
     ) = "eaw_mac_render"
     fn push_audio(samples: [f32]) = "eaw_mac_push_audio"
+    fn set_music(track_id: u32, muted: u32) = "eaw_mac_set_music"
     fn shutdown() = "eaw_mac_shutdown"
 }
