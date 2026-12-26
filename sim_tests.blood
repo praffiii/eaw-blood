@@ -62,3 +62,23 @@ test "simulation steps cleanly with combat and particles" {
     assert b.elapsed > 6.0
     assert b.credits_of(.Empire) > 1400
 }
+
+test "heroes, active abilities, defense satellites, fog of war, and burning wrecks" {
+    let b = BattleState.new_skirmish(.Endor, .Empire, 99)
+    b.credits_a = 5000.0
+    assert b.upgrade_tech(.Empire)
+    // Deploy Darth Vader's Executor SSD + Ion & Repair Sensor Array!
+    assert b.request_reinforcement(.Empire, .ExecutorSSD, Vec3.new(-80.0, 0.0, 0.0))
+    assert b.has_hero_alive(.Empire)
+    assert !b.request_reinforcement(.Empire, .ExecutorSSD, Vec3.new(-70.0, 0.0, 0.0)) // Hero unique!
+    assert b.request_reinforcement(.Empire, .IonTower, Vec3.new(-90.0, 0.0, 40.0))
+
+    b.select_all_combat()
+    assert b.activate_ability(.PowerToWeapons)
+    assert b.activate_ability(.BoostShields)
+    assert b.activate_ability(.IonPulse)
+
+    // Fog of war hides distant enemy station until scouted
+    assert !b.is_pos_visible(.Empire, Vec3.new(280.0, 0.0, 260.0))
+    assert b.is_pos_visible(.Empire, Vec3.new(-90.0, 0.0, 40.0))
+}
