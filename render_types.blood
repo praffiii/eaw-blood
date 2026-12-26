@@ -77,6 +77,7 @@ pub struct ParticleInstance {
     pub alpha: f32 = 1.0
 }
 
+/// style: 0 = chamfered glass sci-fi panel, 1 = circular holographic radar disc, 2 = crisp flat bar/blip
 @repr(C) @derive(Copy)
 pub struct HudRect {
     pub x: f32 = 0.0
@@ -91,6 +92,10 @@ pub struct HudRect {
     pub bg: f32 = 0.0
     pub bb: f32 = 0.0
     pub ba: f32 = 0.0
+    pub style: u32 = 0
+    pub pad0: u32 = 0
+    pub pad1: u32 = 0
+    pub pad2: u32 = 0
 }
 
 /// align: 0 = left, 1 = center, 2 = right

@@ -3,6 +3,8 @@ namespace eaw
 
 pub extern service MacEngine {
     fn init(title: [u8], w: u32, h: u32) -> u32 = "eaw_mac_init"
+    fn asset_dir(mut out: [u8]) -> u64 = "eaw_mac_asset_dir"
+    fn load_textures(dir: [u8]) = "eaw_mac_load_textures"
     fn upload_meshes(verts: [MeshVertex], ranges: [MeshRange]) = "eaw_mac_upload_meshes"
     fn poll(mut inp: InputState) -> u32 = "eaw_mac_poll"
     fn render(

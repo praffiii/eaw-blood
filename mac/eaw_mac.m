@@ -1,23 +1,25 @@
-// Native macOS AppKit + Metal HDR/Bloom/PBR 3D Renderer + CoreAudio platform layer for eaw-blood.
-// Pipeline:
-//   Pass 1 (RGBA16Float HDR + Depth32Float): 3D Skybox+Sun -> Cook-Torrance GGX PBR Ships/Planets -> Rings & Hex Shields -> HDR Lasers & Volumetric Explosions
-//   Pass 2 (Half + Quarter-res RGBA16Float): Soft-threshold Bloom extract + 2-tier Separable Gaussian Blur
-//   Pass 3 (Swapchain BGRA8): ACES Filmic Tone Mapping + Vignette + Crisp Dark-Glass Tactical HUD & Retina Bitmap Font
+// Native macOS AppKit + Metal HDR/Bloom/Textured-PBR 3D Renderer + CoreAudio platform layer for eaw-blood.
+// Supports real UV-mapped artist-sculpted 3D Star Wars ship meshes, hardware-mipmapped PBR albedo & emissive lightmaps,
+// real 2K NASA planetary textures, DIN Alternate Bold proportional typography, chamfered sci-fi HUD & circular holographic radar.
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef struct {
     float px, py, pz;
     float nx, ny, nz;
+    float u, v;
     float r, g, b, emissive;
 } EawMeshVertex;
 
@@ -58,6 +60,7 @@ typedef struct {
     float x, y, w, h;
     float r, g, b, a;
     float br, bg, bb, ba;
+    uint32_t style, pad0, pad1, pad2;
 } EawHudRect;
 
 typedef struct {
@@ -107,6 +110,7 @@ static NSString *const kEawShaders =
 "struct MeshVertex {\n"
 "    float px, py, pz;\n"
 "    float nx, ny, nz;\n"
+"    float u, v;\n"
 "    float r, g, b, emissive;\n"
 "};\n"
 "\n"
@@ -133,6 +137,7 @@ static NSString *const kEawShaders =
 "    float x, y, w, h;\n"
 "    float r, g, b, a;\n"
 "    float br, bg, bb, ba;\n"
+"    uint style, pad0, pad1, pad2;\n"
 "};\n"
 "\n"
 "struct GlyphQuad {\n"
@@ -145,7 +150,6 @@ static NSString *const kEawShaders =
 "    float dir_x, dir_y, inv_w, inv_h;\n"
 "};\n"
 "\n"
-"// --- Procedural 3D noise & hashing utilities ---\n"
 "static float hash13(float3 p3) {\n"
 "    p3 = fract(p3 * 0.1031);\n"
 "    p3 += dot(p3, p3.zyx + 31.32);\n"
@@ -180,8 +184,7 @@ static NSString *const kEawShaders =
 "}\n"
 "\n"
 "static float fbm3(float3 p) {\n"
-"    float v = 0.0;\n"
-"    float a = 0.52;\n"
+"    float v = 0.0, a = 0.52;\n"
 "    for (int i = 0; i < 4; i++) {\n"
 "        v += a * vnoise3(p);\n"
 "        p = p * 2.04 + float3(13.7, -7.3, 5.1);\n"
@@ -190,7 +193,7 @@ static NSString *const kEawShaders =
 "    return v;\n"
 "}\n"
 "\n"
-"// --- 1. True 3D View-Ray Deep Space Skybox, Milky Way Nebula, Stars & Blazing Sun ---\n"
+"// --- 1. 3D Deep Space Skybox, Milky Way Nebula, Sharp Stars & Sun ---\n"
 "struct BgOut {\n"
 "    float4 pos [[position]];\n"
 "    float2 uv;\n"
@@ -216,21 +219,17 @@ static NSString *const kEawShaders =
 "    float th = max(0.25f, u.fwd_fov.w);\n"
 "    float3 rd = normalize(fwd + right * (ndc.x * aspect * th) + up * (ndc.y * th));\n"
 "\n"
-"    // True ILM deep black vacuum contrast\n"
-"    float3 col = float3(0.003, 0.005, 0.011);\n"
-"\n"
-"    // 3D Milky Way galactic dust band + deep cinematic space contrast\n"
-"    float band = exp(-pow(rd.y * 2.5 + rd.x * 0.65, 2.0) * 4.0);\n"
+"    float3 col = float3(0.0025, 0.004, 0.009);\n"
+"    float band = exp(-pow(rd.y * 2.6 + rd.x * 0.65, 2.0) * 4.2);\n"
 "    float neb1 = fbm3(rd * 3.2 + float3(1.4, -0.7, 2.1));\n"
 "    float neb2 = fbm3(rd * 6.5 - float3(2.2, 1.1, -0.9));\n"
-"    float dust = smoothstep(0.38, 0.80, neb1 * 0.7 + neb2 * 0.3);\n"
-"    col += u.nebula_sw.xyz * (dust * (0.22 + band * 0.62));\n"
-"    col += float3(0.018, 0.032, 0.068) * pow(neb2, 2.6) * band * 0.65;\n"
+"    float dust = smoothstep(0.40, 0.82, neb1 * 0.7 + neb2 * 0.3);\n"
+"    col += u.nebula_sw.xyz * (dust * (0.20 + band * 0.58));\n"
+"    col += float3(0.016, 0.028, 0.062) * pow(neb2, 2.6) * band * 0.58;\n"
 "\n"
-"    // 3D Starfield (2 sharp layers locked in world direction so stars orbit realistically!)\n"
 "    float2 sph = float2(atan2(rd.z, rd.x), asin(clamp(rd.y, -1.0, 1.0)));\n"
 "    for (int layer = 0; layer < 2; layer++) {\n"
-"        float sc = (layer == 0) ? 95.0 : 210.0;\n"
+"        float sc = (layer == 0) ? 100.0 : 220.0;\n"
 "        float2 gv = sph * float2(sc, sc * 0.75);\n"
 "        float2 id = floor(gv);\n"
 "        float2 f = fract(gv) - 0.5;\n"
@@ -238,37 +237,37 @@ static NSString *const kEawShaders =
 "        if (rnd > ((layer == 0) ? 0.962 : 0.952)) {\n"
 "            float2 off = float2(hash21(id * 1.91) - 0.5, hash21(id * 2.73) - 0.5) * 0.65;\n"
 "            float d = length(f - off);\n"
-"            float size = (layer == 0) ? mix(0.06, 0.14, fract(rnd * 31.7)) : 0.08;\n"
+"            float size = (layer == 0) ? mix(0.055, 0.13, fract(rnd * 31.7)) : 0.075;\n"
 "            float star = exp(-d * d / (size * size * 0.18));\n"
-"            float twinkle = 0.80 + 0.20 * sin(u.eye_time.w * (1.5 + rnd * 3.5) + rnd * 60.0);\n"
-"            float3 scol = mix(float3(0.70, 0.85, 1.0), float3(1.0, 0.86, 0.64), fract(rnd * 17.3));\n"
-"            float bright = (layer == 0) ? (0.85 + 1.4 * pow(fract(rnd * 43.1), 4.0)) : 0.55;\n"
+"            float twinkle = 0.82 + 0.18 * sin(u.eye_time.w * (1.5 + rnd * 3.5) + rnd * 60.0);\n"
+"            float3 scol = mix(float3(0.72, 0.86, 1.0), float3(1.0, 0.86, 0.64), fract(rnd * 17.3));\n"
+"            float bright = (layer == 0) ? (0.85 + 1.5 * pow(fract(rnd * 43.1), 4.0)) : 0.52;\n"
 "            col += scol * star * twinkle * bright;\n"
 "        }\n"
 "    }\n"
-"\n"
-"    // Blazing 3D Star / Sun disc + corona\n"
 "    if (u.mode_2d == 0u) {\n"
 "        float3 sun_dir = normalize(float3(0.76, 0.40, 0.50));\n"
 "        float sd = max(dot(rd, sun_dir), 0.0);\n"
 "        float disc = smoothstep(0.9991, 0.9997, sd);\n"
-"        float corona = pow(sd, 64.0) * 0.95 + pow(sd, 10.0) * 0.14;\n"
+"        float corona = pow(sd, 64.0) * 0.95 + pow(sd, 10.0) * 0.13;\n"
 "        col += float3(1.0, 0.92, 0.78) * (disc * 4.2 + corona);\n"
 "    }\n"
 "    return float4(col, 1.0);\n"
 "}\n"
 "\n"
-"// --- 2. Cook-Torrance GGX PBR 3D Ship, Planet, Ring, Asteroid & Hex Shield Pass ---\n"
+"// --- 2. Textured Cook-Torrance GGX PBR Ships, Real 2K NASA Planets, Rings, Asteroids & Hex Shields ---\n"
 "struct MeshOut {\n"
 "    float4 pos [[position]];\n"
 "    float3 world_pos;\n"
 "    float3 local_pos;\n"
 "    float3 normal;\n"
 "    float3 local_normal;\n"
+"    float2 uv;\n"
 "    float3 color;\n"
 "    float emissive;\n"
 "    float glow;\n"
 "    uint flags;\n"
+"    uint mesh_id;\n"
 "};\n"
 "\n"
 "static float3 rot_ship(float3 v, float yaw, float pitch, float roll) {\n"
@@ -297,14 +296,15 @@ static NSString *const kEawShaders =
 "    o.local_pos = lp;\n"
 "    o.normal = wn;\n"
 "    o.local_normal = normalize(ln);\n"
+"    o.uv = float2(v.u, v.v);\n"
 "    o.color = float3(v.r, v.g, v.b) * float3(inst.tint_r, inst.tint_g, inst.tint_b);\n"
 "    o.emissive = v.emissive;\n"
 "    o.glow = inst.glow;\n"
 "    o.flags = inst.flags;\n"
+"    o.mesh_id = inst.mesh_id;\n"
 "    return o;\n"
 "}\n"
 "\n"
-"// Procedural hexagonal distance for high-tech Star Wars deflector shields\n"
 "static float hex_edge(float2 p) {\n"
 "    p *= 1.1547;\n"
 "    float2 r = float2(1.0, 1.73205);\n"
@@ -318,7 +318,6 @@ static NSString *const kEawShaders =
 "    return smoothstep(0.41, 0.49, d);\n"
 "}\n"
 "\n"
-"// Cook-Torrance GGX specular BRDF helper\n"
 "static float3 ggx_direct(float3 N, float3 V, float3 L, float3 albedo, float metallic, float roughness, float3 light_col) {\n"
 "    float ndl = max(dot(N, L), 0.0);\n"
 "    if (ndl <= 0.0001) return float3(0.0);\n"
@@ -340,82 +339,22 @@ static NSString *const kEawShaders =
 "    return (kD * albedo / 3.14159265 + spec) * light_col * ndl;\n"
 "}\n"
 "\n"
-"// Local-space procedural Star Wars durasteel armor plating + micro-seam bump + lit deck windows\n"
-"static void hull_pbr_detail(\n"
-"    float3 lp, float3 ln, float3 world_n, uint flags, float mat_em,\n"
-"    thread float3 &albedo, thread float &metallic, thread float &roughness,\n"
-"    thread float3 &N_out, thread float3 &window_em\n"
+"fragment float4 mesh_fs(\n"
+"    MeshOut in [[stage_in]],\n"
+"    constant FrameUniforms &u [[buffer(1)]],\n"
+"    texture2d<float> tex_diff [[texture(0)]],\n"
+"    texture2d<float> tex_em [[texture(1)]],\n"
+"    texture2d<float> tex_clouds [[texture(2)]],\n"
+"    texture2d<float> tex_night [[texture(3)]]\n"
 ") {\n"
-"    window_em = float3(0.0);\n"
-"    N_out = world_n;\n"
-"    if (mat_em < -1.5) {\n"
-"        // Glossy cockpit glass or painted squadron trim\n"
-"        metallic = 0.15;\n"
-"        roughness = 0.14;\n"
-"        return;\n"
-"    }\n"
-"    // Dominant tri-planar UV from local normal so panels wrap seamlessly without stretching\n"
-"    float3 an = abs(ln);\n"
-"    float2 uv = (an.y > an.x && an.y > an.z) ? lp.xz : ((an.x > an.z) ? lp.zy : lp.xy);\n"
-"    float plate_scale = ((flags & 32u) != 0u) ? 0.34 : 0.85;\n"
-"    float2 puv = uv * plate_scale;\n"
-"    float2 cell = floor(puv);\n"
-"    float2 f = fract(puv);\n"
-"    float rnd = hash21(cell);\n"
-"\n"
-"    // Asymmetric ILM rectangular sub-panels\n"
-"    float2 sub_cell = floor(puv * float2(2.0, 1.0) + float2(rnd * 3.0, 0.0));\n"
-"    float2 sf = fract(puv * float2(2.0, 1.0) + float2(rnd * 3.0, 0.0));\n"
-"    float srnd = hash21(sub_cell + 17.3);\n"
-"\n"
-"    // Crisp panel groove lines (plate seams)\n"
-"    float gx = min(f.x, 1.0 - f.x);\n"
-"    float gy = min(f.y, 1.0 - f.y);\n"
-"    float seam = 1.0 - smoothstep(0.025, 0.055, min(gx, gy));\n"
-"    float sub_seam = 1.0 - smoothstep(0.02, 0.045, min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y)));\n"
-"    float groove = max(seam, sub_seam * 0.65);\n"
-"\n"
-"    // Subtle lived-in grime & plate-to-plate durasteel shade variation\n"
-"    float grime = fbm3(lp * 0.28);\n"
-"    float plate_var = mix(0.86, 1.10, rnd * 0.65 + srnd * 0.35);\n"
-"    albedo *= plate_var * mix(0.86, 1.04, grime) * (1.0 - groove * 0.42);\n"
-"\n"
-"    if (mat_em < -0.5) {\n"
-"        // Recessed dark mechanical greeble / trench / TIE solar cell\n"
-"        metallic = 0.82;\n"
-"        roughness = mix(0.28, 0.56, srnd);\n"
-"    } else {\n"
-"        metallic = mix(0.32, 0.58, rnd);\n"
-"        roughness = mix(0.28, 0.54, srnd) + groove * 0.25;\n"
-"    }\n"
-"\n"
-"    // Analytic micro-bump normal perturbation along panel seams so specular light glints off armor edges!\n"
-"    float bx = (f.x < 0.05) ? -1.0 : ((f.x > 0.95) ? 1.0 : 0.0);\n"
-"    float by = (f.y < 0.05) ? -1.0 : ((f.y > 0.95) ? 1.0 : 0.0);\n"
-"    float3 bump = float3(bx, 0.0, by) * 0.16;\n"
-"    N_out = normalize(world_n + bump);\n"
-"\n"
-"    // Tiny crisp illuminated deck windows on capital ship / station side walls!\n"
-"    if ((flags & 32u) != 0u && an.y < 0.68 && abs(lp.z) < 16.0) {\n"
-"        float2 wuv = uv * float2(1.45, 2.3);\n"
-"        float2 wid = floor(wuv);\n"
-"        float2 wf = fract(wuv);\n"
-"        float wr = hash21(wid + 91.2);\n"
-"        if (wr > 0.78 && wf.x > 0.25 && wf.x < 0.75 && wf.y > 0.32 && wf.y < 0.68) {\n"
-"            float3 wcol = mix(float3(1.0, 0.90, 0.68), float3(0.75, 0.92, 1.0), fract(wr * 19.0));\n"
-"            window_em = wcol * 2.6;\n"
-"        }\n"
-"    }\n"
-"}\n"
-"\n"
-"fragment float4 mesh_fs(MeshOut in [[stage_in]], constant FrameUniforms &u [[buffer(1)]]) {\n"
+"    constexpr sampler samp(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat, max_anisotropy(8));\n"
 "    float3 N = normalize(in.normal);\n"
 "    float3 V = normalize(u.eye_time.xyz - in.world_pos);\n"
 "    float3 L_sun = normalize(float3(0.76, 0.40, 0.50));\n"
 "    float3 L_fill = normalize(float3(-0.68, -0.25, -0.52));\n"
 "    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);\n"
 "\n"
-"    // --- A. Sleek Translucent Hexagonal Energy Deflector Shield (flags & 2) ---\n"
+"    // --- A. Sleek 360-deg Hexagonal Energy Deflector Shield (flags & 2) ---\n"
 "    if ((in.flags & 2u) != 0u) {\n"
 "        float2 h_uv = float2(atan2(in.local_normal.z, in.local_normal.x) * 4.2, in.local_normal.y * 5.8);\n"
 "        float hex = hex_edge(h_uv);\n"
@@ -432,69 +371,77 @@ static NSString *const kEawShaders =
 "        float r = length(in.local_pos.xz);\n"
 "        float t = clamp((r - 1.34) / 0.84, 0.0, 1.0);\n"
 "        float bands = 0.55 + 0.45 * sin(t * 42.0) * cos(t * 17.0 + 0.7);\n"
-"        float gap = smoothstep(0.02, 0.06, abs(t - 0.58)); // Cassini-style division\n"
+"        float gap = smoothstep(0.02, 0.06, abs(t - 0.58));\n"
 "        float edge = smoothstep(0.0, 0.09, t) * smoothstep(1.0, 0.86, t);\n"
-"        float alpha = clamp(bands * gap * edge * 0.52, 0.0, 0.60);\n"
+"        float alpha = clamp(bands * gap * edge * 0.50, 0.0, 0.58);\n"
 "        float3 rcol = in.color * mix(0.65, 1.25, bands) * (0.45 + 0.65 * max(dot(float3(0,1,0), L_sun), 0.2));\n"
 "        return float4(rcol, alpha);\n"
 "    }\n"
 "\n"
-"    // --- C. Realistic 3D FBM Planet with Continents, Ocean Specular, Animated Clouds, City Lights & Rayleigh Halo (flags & 4) ---\n"
+"    // --- C. Photorealistic 2K NASA Textured Planets + Clouds + City Lights (flags & 4) ---\n"
 "    if ((in.flags & 4u) != 0u) {\n"
 "        float3 ln = normalize(in.local_normal);\n"
+"        float2 puv = float2(atan2(ln.z, ln.x) / 6.2831853 + 0.5, acos(clamp(ln.y, -1.0, 1.0)) / 3.14159265);\n"
 "        float ndl = max(dot(N, L_sun), 0.0);\n"
 "        float ndl_soft = smoothstep(-0.14, 0.22, dot(N, L_sun));\n"
-"        float elev = fbm3(ln * 3.8 + float3(0.5, 1.2, -0.8));\n"
-"        float detail = fbm3(ln * 9.5);\n"
-"        float clouds = smoothstep(0.47, 0.76, fbm3(ln * 4.4 + float3(u.eye_time.w * 0.015, 0.0, -u.eye_time.w * 0.01)));\n"
-"        float cloud_shadow = smoothstep(0.49, 0.76, fbm3((ln + float3(0.03, 0.015, -0.02)) * 4.4 + float3(u.eye_time.w * 0.015, 0.0, -u.eye_time.w * 0.01)));\n"
 "\n"
-"        bool is_gas_giant = (in.color.r > 0.68 && in.color.g < 0.42); // Yavin\n"
+"        bool is_gas_giant = (in.color.r > 0.68 && in.color.g < 0.42);\n"
 "        bool is_moon = (abs(in.color.r - in.color.g) < 0.06 && abs(in.color.g - in.color.b) < 0.08 && in.color.r > 0.55);\n"
-"        bool is_city_world = (!is_moon && in.color.b > in.color.r + 0.09 && in.color.r > 0.35 && in.color.r < 0.56); // Coruscant\n"
+"        bool is_city_world = (!is_moon && in.color.b > in.color.r + 0.09 && in.color.r > 0.35 && in.color.r < 0.56);\n"
+"        bool is_desert = (in.color.r > 0.75 && in.color.g > 0.55 && in.color.b < 0.45);\n"
 "\n"
 "        float3 surf = in.color;\n"
+"        float cloud_val = 0.0;\n"
 "        float ocean_spec = 0.0;\n"
+"        float night = smoothstep(0.08, -0.24, dot(N, L_sun));\n"
+"\n"
 "        if (is_moon) {\n"
-"            float crater = smoothstep(0.30, 0.72, detail);\n"
-"            surf = in.color * mix(0.55, 1.15, elev * 0.6 + crater * 0.4);\n"
-"            clouds = 0.0;\n"
-"            cloud_shadow = 0.0;\n"
+"            float elev = fbm3(ln * 4.5);\n"
+"            float cr = fbm3(ln * 12.0);\n"
+"            surf = in.color * mix(0.45, 1.15, elev * 0.6 + cr * 0.4);\n"
 "        } else if (is_gas_giant) {\n"
-"            float swirl = sin(ln.y * 14.0 + elev * 5.2) * 0.5 + 0.5;\n"
-"            surf = mix(in.color * 0.52, in.color * 1.32 + float3(0.18, 0.14, 0.04), swirl * 0.7 + detail * 0.3);\n"
-"            clouds *= 0.28;\n"
+"            float elev = fbm3(ln * 3.8);\n"
+"            float swirl = sin(ln.y * 15.0 + elev * 5.2) * 0.5 + 0.5;\n"
+"            surf = mix(in.color * 0.48, in.color * 1.35 + float3(0.20, 0.14, 0.04), swirl * 0.72 + fbm3(ln * 9.0) * 0.28);\n"
+"            cloud_val = tex_clouds.sample(samp, puv + float2(u.eye_time.w * 0.006, 0.0)).r * 0.18;\n"
+"        } else if (is_desert) {\n"
+"            float3 day_tex = tex_diff.sample(samp, puv).rgb;\n"
+"            float luma = dot(day_tex, float3(0.3, 0.59, 0.11));\n"
+"            surf = mix(in.color * 0.55, in.color * 1.25, luma);\n"
+"            cloud_val = tex_clouds.sample(samp, puv + float2(u.eye_time.w * 0.004, 0.0)).r * 0.14;\n"
 "        } else if (is_city_world) {\n"
-"            surf = mix(float3(0.24, 0.27, 0.34), float3(0.46, 0.50, 0.58), detail);\n"
-"            clouds *= 0.35;\n"
+"            float3 day_tex = tex_diff.sample(samp, puv).rgb;\n"
+"            surf = mix(float3(0.22, 0.25, 0.32), float3(0.45, 0.48, 0.56), dot(day_tex, float3(0.33)));\n"
+"            cloud_val = tex_clouds.sample(samp, puv + float2(u.eye_time.w * 0.005, 0.0)).r * 0.26;\n"
 "        } else {\n"
-"            float land = smoothstep(0.47, 0.54, elev);\n"
-"            float3 ocean_col = mix(in.color * float3(0.32, 0.55, 1.15), float3(0.05, 0.18, 0.38), 0.55);\n"
-"            float3 land_col = mix(in.color * 0.72, in.color * 1.25 + float3(0.06, 0.08, 0.04), detail);\n"
-"            surf = mix(ocean_col, land_col, land);\n"
-"            // Sun specular glint off planet oceans!\n"
+"            // Real 2K NASA Earth terrain & oceans tinted cleanly for Endor / Naboo / Mon Cala / Hoth!\n"
+"            float3 day_tex = tex_diff.sample(samp, puv).rgb;\n"
+"            surf = mix(day_tex, day_tex * in.color * 2.1, 0.38);\n"
+"            float is_ocean = smoothstep(0.05, 0.20, day_tex.b - max(day_tex.r, day_tex.g));\n"
 "            float3 H = normalize(L_sun + V);\n"
-"            ocean_spec = (1.0 - land) * (1.0 - clouds) * pow(max(dot(N, H), 0.0), 48.0) * 0.85;\n"
+"            ocean_spec = is_ocean * pow(max(dot(N, H), 0.0), 56.0) * 0.95;\n"
+"            cloud_val = tex_clouds.sample(samp, puv + float2(u.eye_time.w * 0.005, 0.0)).r * 0.85;\n"
 "        }\n"
 "\n"
-"        surf *= (1.0 - cloud_shadow * 0.28);\n"
-"        surf = mix(surf, float3(0.95, 0.97, 1.0), clouds * 0.82);\n"
-"        float3 lit = surf * (0.045 + ndl * 1.35) + float3(1.0, 0.94, 0.84) * ocean_spec * ndl;\n"
+"        surf = mix(surf, float3(0.95, 0.97, 1.0), cloud_val);\n"
+"        float3 lit = surf * (0.04 + ndl * 1.45) + float3(1.0, 0.94, 0.84) * ocean_spec * (1.0 - cloud_val) * ndl;\n"
 "\n"
-"        // Night-side Coruscant / inhabited city lights (never on barren moons!)\n"
-"        float night = smoothstep(0.06, -0.22, dot(N, L_sun));\n"
-"        float city_grid = smoothstep(0.62, 0.84, fbm3(ln * 18.0)) * smoothstep(0.42, 0.68, elev);\n"
-"        float city_strength = is_city_world ? 1.65 : ((is_gas_giant || is_moon) ? 0.0 : 0.18);\n"
-"        lit += float3(1.0, 0.76, 0.34) * city_grid * night * city_strength * (1.0 - clouds * 0.7);\n"
+"        // Real 2K NASA night city-lights map on Coruscant & inhabited worlds!\n"
+"        if (is_city_world) {\n"
+"            float3 ntex = tex_night.sample(samp, puv).rgb;\n"
+"            lit += (ntex * 2.8 + float3(0.18, 0.12, 0.04) * fbm3(ln * 18.0)) * night * (1.0 - cloud_val * 0.6);\n"
+"        } else if (!is_moon && !is_gas_giant && !is_desert) {\n"
+"            float3 ntex = tex_night.sample(samp, puv).rgb;\n"
+"            lit += ntex * 0.55 * night * (1.0 - cloud_val * 0.7);\n"
+"        }\n"
 "\n"
-"        // Rayleigh atmospheric scattering limb glow (subtle on barren moons)\n"
-"        float3 atmo = mix(in.color, float3(0.32, 0.72, 1.0), is_gas_giant ? 0.18 : 0.68);\n"
-"        float atmo_k = is_moon ? 0.18 : 1.35;\n"
-"        lit += atmo * pow(1.0 - max(dot(N, V), 0.0), 3.2) * (0.10 + ndl_soft * atmo_k);\n"
+"        float3 atmo = mix(in.color, float3(0.28, 0.68, 1.0), is_gas_giant ? 0.16 : 0.72);\n"
+"        float atmo_k = is_moon ? 0.16 : 1.42;\n"
+"        lit += atmo * pow(1.0 - max(dot(N, V), 0.0), 3.3) * (0.08 + ndl_soft * atmo_k);\n"
 "        return float4(lit, 1.0);\n"
 "    }\n"
 "\n"
-"    // --- D. Craggy FBM Space Asteroids (flags & 16) ---\n"
+"    // --- D. Craggy FBM Asteroids (flags & 16) ---\n"
 "    if ((in.flags & 16u) != 0u) {\n"
 "        float r1 = fbm3(in.local_pos * 2.6);\n"
 "        float r2 = fbm3(in.local_pos * 7.2);\n"
@@ -505,32 +452,37 @@ static NSString *const kEawShaders =
 "        return float4(lit, 1.0);\n"
 "    }\n"
 "\n"
-"    // --- E. Pure HDR Emissive Parts (Thruster Plasma Cores, Bridge Windows, Hangar Bays) ---\n"
+"    // --- E. Pure Emissive Procedural Parts ---\n"
 "    if (in.emissive > 0.05) {\n"
 "        return float4(in.color * in.emissive, 1.0);\n"
 "    }\n"
 "\n"
-"    // --- F. Cook-Torrance GGX PBR Star Wars Hull with Armor Plating, Bump Seams & Deck Windows ---\n"
-"    float3 albedo = in.color;\n"
-"    float metallic = 0.42;\n"
-"    float roughness = 0.40;\n"
-"    float3 N_pbr = N;\n"
-"    float3 win_em = float3(0.0);\n"
-"    hull_pbr_detail(in.local_pos, in.local_normal, N, in.flags, in.emissive, albedo, metallic, roughness, N_pbr, win_em);\n"
+"    // --- F. Real Artist-Sculpted Textured Star Wars Ship PBR Pass ---\n"
+"    float3 tex_col = tex_diff.sample(samp, in.uv).rgb;\n"
+"    float3 em_col = tex_em.sample(samp, in.uv).rgb;\n"
+"    float3 albedo = tex_col * in.color;\n"
+"    float luma = dot(albedo, float3(0.299, 0.587, 0.114));\n"
+"    // Derive realistic metallic & roughness variation directly from painted hull texture contrast\n"
+"    float metallic = clamp(0.25 + (1.0 - luma) * 0.42, 0.18, 0.72);\n"
+"    float roughness = clamp(0.26 + luma * 0.34, 0.22, 0.62);\n"
 "\n"
-"    // High-contrast ILM key sun + subtle cool planetary bounce fill light\n"
-"    float3 lit = ggx_direct(N_pbr, V, L_sun, albedo, metallic, roughness, float3(2.65, 2.55, 2.38));\n"
-"    lit += ggx_direct(N_pbr, V, L_fill, albedo, metallic, roughness, float3(0.24, 0.36, 0.54) + u.nebula_sw.xyz * 1.2);\n"
-"    // Subtle space hemisphere ambient so dark hull silhouettes remain readable yet dramatic\n"
-"    float hemi = N_pbr.y * 0.5 + 0.5;\n"
-"    lit += albedo * mix(float3(0.03, 0.04, 0.07), float3(0.08, 0.11, 0.16), hemi) * (1.0 - metallic * 0.45);\n"
-"    // Crisp grazing metallic rim glint\n"
-"    lit += float3(0.32, 0.48, 0.70) * fresnel * (0.20 + metallic * 0.32);\n"
-"    // Selected unit subtle emerald tactical Fresnel outline\n"
-"    if ((in.flags & 1u) != 0u) {\n"
-"        lit += float3(0.16, 0.95, 0.52) * (0.06 + fresnel * 0.85);\n"
+"    // High-contrast ILM key sunlight + subtle cool deep-space fill light\n"
+"    float3 lit = ggx_direct(N, V, L_sun, albedo, metallic, roughness, float3(2.85, 2.75, 2.58));\n"
+"    lit += ggx_direct(N, V, L_fill, albedo, metallic, roughness, float3(0.28, 0.42, 0.62) + u.nebula_sw.xyz * 1.1);\n"
+"    float hemi = N.y * 0.5 + 0.5;\n"
+"    lit += albedo * mix(float3(0.05, 0.07, 0.11), float3(0.13, 0.16, 0.22), hemi) * (1.0 - metallic * 0.35);\n"
+"    lit += float3(0.32, 0.48, 0.70) * fresnel * (0.18 + metallic * 0.28);\n"
+"\n"
+"    // Real artist-painted emissive window & thruster lightmap blooming into HDR!\n"
+"    float em_lum = max(em_col.r, max(em_col.g, em_col.b));\n"
+"    if (em_lum > 0.12) {\n"
+"        lit += em_col * 3.6;\n"
 "    }\n"
-"    lit += win_em;\n"
+"\n"
+"    // Selected unit subtle emerald tactical Fresnel highlight\n"
+"    if ((in.flags & 1u) != 0u) {\n"
+"        lit += float3(0.14, 0.95, 0.50) * (0.04 + fresnel * 0.75);\n"
+"    }\n"
 "    return float4(lit, 1.0);\n"
 "}\n"
 "\n"
@@ -581,7 +533,7 @@ static NSString *const kEawShaders =
 "    return float4(col, a);\n"
 "}\n"
 "\n"
-"// --- 4. HDR Additive Volumetric Explosions & Expanding Shockwave Rings ---\n"
+"// --- 4. HDR Additive Explosions & Expanding Shockwave Rings ---\n"
 "struct PartOut {\n"
 "    float4 pos [[position]];\n"
 "    float2 uv;\n"
@@ -620,7 +572,6 @@ static NSString *const kEawShaders =
 "    float r = length(in.uv);\n"
 "    if (r > 1.0) discard_fragment();\n"
 "    if (in.is_ring > 0.5) {\n"
-"        // Expanding Star Wars capital explosion shockwave ring!\n"
 "        float ring = exp(-pow((r - 0.80) / 0.11, 2.0));\n"
 "        return float4(in.color.rgb * 3.2, ring * in.color.a);\n"
 "    }\n"
@@ -647,9 +598,9 @@ static NSString *const kEawShaders =
 "    constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);\n"
 "    float3 c = hdr_tex.sample(s, in.uv).rgb;\n"
 "    float lum = max(c.r, max(c.g, c.b));\n"
-"    float soft = clamp((lum - 0.85) / 0.45, 0.0, 1.0);\n"
-"    float contrib = max(0.0f, lum - 0.95) / max(lum, 0.001f);\n"
-"    return float4(c * max(contrib, soft * soft * 0.35), 1.0);\n"
+"    float soft = clamp((lum - 0.88) / 0.45, 0.0, 1.0);\n"
+"    float contrib = max(0.0f, lum - 0.98) / max(lum, 0.001f);\n"
+"    return float4(c * max(contrib, soft * soft * 0.30), 1.0);\n"
 "}\n"
 "\n"
 "fragment float4 bloom_blur_fs(PostOut in [[stage_in]], texture2d<float> src [[texture(0)]], constant BlurParams &bp [[buffer(0)]]) {\n"
@@ -680,23 +631,23 @@ static NSString *const kEawShaders =
 "    float3 hdr = hdr_tex.sample(s, in.uv).rgb;\n"
 "    float3 b1 = bloom_half.sample(s, in.uv).rgb;\n"
 "    float3 b2 = bloom_quarter.sample(s, in.uv).rgb;\n"
-"    float3 col = hdr + b1 * 0.32 + b2 * 0.44;\n"
-"    // ACES Filmic Tone Mapping + subtle cinematic vignette + sRGB curve\n"
-"    col = aces_tonemap(col * 1.08);\n"
+"    float3 col = hdr + b1 * 0.28 + b2 * 0.40;\n"
+"    col = aces_tonemap(col * 1.06);\n"
 "    float2 vc = in.uv - 0.5;\n"
-"    float vig = 1.0 - dot(vc, vc) * 0.32;\n"
+"    float vig = 1.0 - dot(vc, vc) * 0.28;\n"
 "    col *= vig;\n"
 "    col = pow(max(col, float3(0.0)), float3(1.0 / 2.2));\n"
 "    return float4(col, 1.0);\n"
 "}\n"
 "\n"
-"// --- 6. Sleek Modern Dark-Glass 2D Tactical HUD ---\n"
+"// --- 6. AAA Star Wars Chamfered Dark-Glass Panels & Circular Holographic Radar ---\n"
 "struct HudOut {\n"
 "    float4 pos [[position]];\n"
 "    float2 px_pos;\n"
 "    float2 rect_size;\n"
 "    float4 fill;\n"
 "    float4 border;\n"
+"    uint style;\n"
 "};\n"
 "\n"
 "vertex HudOut hud_vs(\n"
@@ -719,27 +670,63 @@ static NSString *const kEawShaders =
 "    o.rect_size = float2(r.w, r.h);\n"
 "    o.fill = float4(r.r, r.g, r.b, r.a);\n"
 "    o.border = float4(r.br, r.bg, r.bb, r.ba);\n"
+"    o.style = r.style;\n"
 "    return o;\n"
 "}\n"
 "\n"
-"fragment float4 hud_fs(HudOut in [[stage_in]]) {\n"
-"    float bw = 1.25;\n"
-"    float w = in.rect_size.x;\n"
-"    float h = in.rect_size.y;\n"
-"    float px = in.px_pos.x;\n"
-"    float py = in.px_pos.y;\n"
-"    bool on_edge = in.border.a > 0.01 && (px < bw || py < bw || px > w - bw || py > h - bw);\n"
-"    if (on_edge) {\n"
-"        // Bright Star Wars holographic corner brackets on large panels\n"
-"        bool corner = (w > 60.0 && h > 36.0) && ((px < 10.0 || px > w - 10.0) && (py < 10.0 || py > h - 10.0));\n"
-"        return corner ? float4(min(in.border.rgb * 1.45, float3(1.0)), min(1.0f, in.border.a + 0.15f)) : in.border;\n"
+"fragment float4 hud_fs(HudOut in [[stage_in]], constant FrameUniforms &u [[buffer(1)]]) {\n"
+"    float w = in.rect_size.x, h = in.rect_size.y;\n"
+"    float px = in.px_pos.x, py = in.px_pos.y;\n"
+"\n"
+"    // Style 1: Circular Holographic Tactical Radar Disc with sweeping scan beam!\n"
+"    if (in.style == 1u) {\n"
+"        float2 c = float2(px / max(1.0f, w), py / max(1.0f, h)) * 2.0 - 1.0;\n"
+"        float r = length(c);\n"
+"        if (r > 1.0) discard_fragment();\n"
+"        float outer = smoothstep(0.96, 1.0, r);\n"
+"        float ring1 = exp(-pow((r - 0.66) * 55.0, 2.0)) * 0.35;\n"
+"        float ring2 = exp(-pow((r - 0.33) * 55.0, 2.0)) * 0.28;\n"
+"        float cross_l = (exp(-pow(c.x * 90.0, 2.0)) + exp(-pow(c.y * 90.0, 2.0))) * 0.22;\n"
+"        // Rotating glowing radar sweep wedge\n"
+"        float ang = atan2(c.y, c.x);\n"
+"        float sweep_ang = fmod(u.eye_time.w * 1.1, 6.2831853) - 3.14159265;\n"
+"        float da = ang - sweep_ang;\n"
+"        if (da < -3.14159265) da += 6.2831853;\n"
+"        if (da >  3.14159265) da -= 6.2831853;\n"
+"        float sweep = (da <= 0.0 && da > -0.95) ? exp(da * 3.8) * 0.26 : 0.0;\n"
+"        float3 base = in.fill.rgb * (1.0 - r * 0.25) + in.border.rgb * (ring1 + ring2 + cross_l + sweep);\n"
+"        float3 col = mix(base, in.border.rgb * 1.35, outer);\n"
+"        return float4(col, clamp(in.fill.a + outer * 0.25, 0.0, 0.96));\n"
 "    }\n"
-"    // Subtle vertical glass sheen on panels\n"
-"    float grad = (h > 16.0) ? (1.0 - (py / max(1.0f, h)) * 0.22) : 1.0;\n"
-"    return float4(in.fill.rgb * grad, in.fill.a);\n"
+"\n"
+"    // Style 2: Clean crisp bar / blip / diamond\n"
+"    if (in.style == 2u) {\n"
+"        float bw = 1.2;\n"
+"        bool on_edge = in.border.a > 0.01 && (px < bw || py < bw || px > w - bw || py > h - bw);\n"
+"        return on_edge ? in.border : in.fill;\n"
+"    }\n"
+"\n"
+"    // Style 0: Sleek 45-degree chamfered Star Wars tactical glass panel!\n"
+"    float cut = (w > 180.0 && h > 56.0) ? 11.0 : ((w > 50.0 && h > 22.0) ? 6.0 : 0.0);\n"
+"    float d_tl = px + py;\n"
+"    float d_br = (w - px) + (h - py);\n"
+"    if (d_tl < cut || d_br < cut) discard_fragment();\n"
+"    float bw = 1.25;\n"
+"    bool on_edge = in.border.a > 0.01 && (\n"
+"        px < bw || py < bw || px > w - bw || py > h - bw ||\n"
+"        d_tl < cut + bw * 1.45 || d_br < cut + bw * 1.45\n"
+"    );\n"
+"    if (on_edge) {\n"
+"        float top_hl = (py < 3.0) ? 1.35 : 1.0;\n"
+"        return float4(min(in.border.rgb * top_hl, float3(1.0)), in.border.a);\n"
+"    }\n"
+"    // Subtle modern obsidian glass gradient + fine micro-scanline sheen\n"
+"    float grad = 1.0 - (py / max(1.0f, h)) * 0.28;\n"
+"    float scan = 0.97 + 0.03 * sin(py * 1.5);\n"
+"    return float4(in.fill.rgb * grad * scan, in.fill.a);\n"
 "}\n"
 "\n"
-"// --- 7. Crisp Retina Font Atlas Text ---\n"
+"// --- 7. Crisp Retina DIN Alternate Bold Proportional Text ---\n"
 "struct TextOut {\n"
 "    float4 pos [[position]];\n"
 "    float2 uv;\n"
@@ -834,7 +821,7 @@ void eaw_mac_push_audio(const float *samples, size_t len) {
     atomic_store_explicit(&g_audio_write, w, memory_order_release);
 }
 
-// --- Input, Window & Metal HDR/Bloom Resources ---
+// --- Input, Window, Metal Pipelines & Texture Assets ---
 static EawInputState g_inp;
 static float g_prev_mx = 0.0f, g_prev_my = 0.0f;
 static double g_last_time = 0.0;
@@ -865,6 +852,15 @@ static id<MTLTexture> g_bloom_d = nil;
 static uint32_t g_rt_w = 0, g_rt_h = 0;
 
 static id<MTLTexture> g_font_tex = nil;
+static float g_glyph_adv[96];
+static id<MTLTexture> g_white_tex = nil;
+static id<MTLTexture> g_black_tex = nil;
+static id<MTLTexture> g_ship_diff[16];
+static id<MTLTexture> g_ship_em[16];
+static id<MTLTexture> g_planet_day = nil;
+static id<MTLTexture> g_planet_clouds = nil;
+static id<MTLTexture> g_planet_night = nil;
+
 static id<MTLBuffer> g_mesh_vbuf = nil;
 static EawMeshRange *g_mesh_ranges = NULL;
 static size_t g_mesh_range_count = 0;
@@ -884,11 +880,9 @@ static uint64_t g_frame_count = 0;
     g_inp.mouse_x = (float)p.x;
     g_inp.mouse_y = (float)p.y;
 }
-
 - (void)mouseMoved:(NSEvent *)ev { [self updateMouse:ev]; }
 - (void)mouseDragged:(NSEvent *)ev { [self updateMouse:ev]; }
 - (void)rightMouseDragged:(NSEvent *)ev { [self updateMouse:ev]; }
-
 - (void)mouseDown:(NSEvent *)ev { [self updateMouse:ev]; g_inp.left_down = 1; g_inp.left_pressed = 1; }
 - (void)mouseUp:(NSEvent *)ev { [self updateMouse:ev]; g_inp.left_down = 0; g_inp.left_released = 1; }
 - (void)rightMouseDown:(NSEvent *)ev { [self updateMouse:ev]; g_inp.right_down = 1; g_inp.right_pressed = 1; }
@@ -948,15 +942,63 @@ static uint64_t g_frame_count = 0;
 @end
 static EawWinDelegate *g_win_delegate = nil;
 
+static id<MTLTexture> make_solid_tex(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [g_device newTextureWithDescriptor:td];
+    uint8_t px[4] = { r, g, b, a };
+    [t replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:px bytesPerRow:4];
+    return t;
+}
+
+static id<MTLTexture> load_image_texture(NSString *path, BOOL srgb) {
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!src) return nil;
+    CGImageRef img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
+    CFRelease(src);
+    if (!img) return nil;
+
+    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    if (w < 2 || h < 2) { CGImageRelease(img); return nil; }
+    size_t bpr = w * 4;
+    uint8_t *rgba = calloc(bpr * h, 1);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(rgba, w, h, 8, bpr, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    CGImageRelease(img);
+
+    MTLPixelFormat fmt = srgb ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm;
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:YES];
+    td.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> tex = [g_device newTextureWithDescriptor:td];
+    [tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:rgba bytesPerRow:bpr];
+    free(rgba);
+
+    // Generate hardware mipmaps so distant ships & planets look razor-clean without aliasing!
+    id<MTLCommandBuffer> cmd = [g_queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+    [blit generateMipmapsForTexture:tex];
+    [blit endEncoding];
+    [cmd commit];
+    return tex;
+}
+
+// Bakes a crisp proportional DIN Alternate Bold font atlas with exact per-character advance widths.
 static void build_font_atlas(void) {
-    const int cols = 16, rows = 6, cw = 32, ch = 40;
+    const int cols = 16, rows = 6, cw = 48, ch = 56;
     const int W = cols * cw, H = rows * ch;
     uint8_t *pixels = calloc((size_t)W * (size_t)H, 1);
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
     CGContextRef ctx = CGBitmapContextCreate(pixels, W, H, 8, W, cs, (CGBitmapInfo)kCGImageAlphaNone);
     CGContextSetGrayFillColor(ctx, 1.0, 1.0);
-    CTFontRef font = CTFontCreateWithName(CFSTR("Menlo-Bold"), 26.0, NULL);
-    if (!font) font = CTFontCreateWithName(CFSTR("Helvetica-Bold"), 26.0, NULL);
+    const CGFloat font_px = 36.0;
+    CTFontRef font = CTFontCreateWithName(CFSTR("DINAlternate-Bold"), font_px, NULL);
+    if (!font) font = CTFontCreateWithName(CFSTR("AvenirNext-DemiBold"), font_px, NULL);
+    if (!font) font = CTFontCreateWithName(CFSTR("Helvetica-Bold"), font_px, NULL);
 
     for (int i = 0; i < 96; i++) {
         char buf[2] = { (char)(32 + i), 0 };
@@ -967,10 +1009,12 @@ static void build_font_atlas(void) {
                                                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         CFAttributedStringRef astr = CFAttributedStringCreate(NULL, str, attrs);
         CTLineRef line = CTLineCreateWithAttributedString(astr);
+        double adv = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+        g_glyph_adv[i] = (float)(adv / font_px) + 0.04f;
         int col = i % cols;
         int row = i / cols;
-        CGFloat x = (CGFloat)(col * cw) + 5.0;
-        CGFloat y = (CGFloat)(H - (row + 1) * ch) + 10.0;
+        CGFloat x = (CGFloat)(col * cw) + 6.0;
+        CGFloat y = (CGFloat)(H - (row + 1) * ch) + 14.0;
         CGContextSetTextPosition(ctx, x, y);
         CTLineDraw(line, ctx);
         CFRelease(line);
@@ -1026,6 +1070,47 @@ static id<MTLTexture> make_rt(MTLPixelFormat fmt, uint32_t w, uint32_t h, MTLTex
     return [g_device newTextureWithDescriptor:td];
 }
 
+size_t eaw_mac_asset_dir(uint8_t *out, size_t n) {
+    @autoreleasepool {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *res = [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"assets"];
+        NSString *chosen = nil;
+        if (res && [fm fileExistsAtPath:[res stringByAppendingPathComponent:@"ships.eawm"]]) {
+            chosen = res;
+        } else if ([fm fileExistsAtPath:@"assets/ships.eawm"]) {
+            chosen = @"assets";
+        }
+        if (!chosen) return 0;
+        const char *utf8 = [chosen UTF8String];
+        size_t len = strlen(utf8);
+        if (len > n) len = n;
+        memcpy(out, utf8, len);
+        return len;
+    }
+}
+
+void eaw_mac_load_textures(const uint8_t *dir_bytes, size_t dir_len) {
+    @autoreleasepool {
+        if (!g_device || !dir_bytes || dir_len == 0) return;
+        NSString *base = [[NSString alloc] initWithBytes:dir_bytes length:dir_len encoding:NSUTF8StringEncoding];
+        NSString *tdir = [base stringByAppendingPathComponent:@"textures"];
+        for (int i = 0; i < 12; i++) {
+            NSString *dp = [tdir stringByAppendingPathComponent:[NSString stringWithFormat:@"ship_%d.jpg", i]];
+            NSString *ep = [tdir stringByAppendingPathComponent:[NSString stringWithFormat:@"ship_%d_em.jpg", i]];
+            id<MTLTexture> dt = load_image_texture(dp, YES);
+            id<MTLTexture> et = load_image_texture(ep, YES);
+            if (dt) g_ship_diff[i] = dt;
+            if (et) g_ship_em[i] = et;
+        }
+        id<MTLTexture> pd = load_image_texture([tdir stringByAppendingPathComponent:@"planet_day.jpg"], YES);
+        id<MTLTexture> pc = load_image_texture([tdir stringByAppendingPathComponent:@"planet_clouds.jpg"], NO);
+        id<MTLTexture> pn = load_image_texture([tdir stringByAppendingPathComponent:@"planet_night.jpg"], YES);
+        if (pd) g_planet_day = pd;
+        if (pc) g_planet_clouds = pc;
+        if (pn) g_planet_night = pn;
+    }
+}
+
 uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, uint32_t h) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -1050,7 +1135,7 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
         g_window.title = title;
         g_window.releasedWhenClosed = NO;
         g_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        g_window.backgroundColor = [NSColor colorWithSRGBRed:0.004 green:0.006 blue:0.012 alpha:1.0];
+        g_window.backgroundColor = [NSColor colorWithSRGBRed:0.003 green:0.005 blue:0.010 alpha:1.0];
         g_window.acceptsMouseMovedEvents = YES;
         g_win_delegate = [[EawWinDelegate alloc] init];
         g_window.delegate = g_win_delegate;
@@ -1079,16 +1164,13 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
             return 0;
         }
 
-        // HDR Scene Pipelines (RGBA16Float)
         g_bg_pso = make_pso(lib, @"bg_vs", @"bg_fs", MTLPixelFormatRGBA16Float, YES, 0);
         g_mesh_pso = make_pso(lib, @"mesh_vs", @"mesh_fs", MTLPixelFormatRGBA16Float, YES, 0);
         g_trans_pso = make_pso(lib, @"mesh_vs", @"mesh_fs", MTLPixelFormatRGBA16Float, YES, 1);
         g_beam_pso = make_pso(lib, @"beam_vs", @"beam_fs", MTLPixelFormatRGBA16Float, YES, 2);
         g_part_pso = make_pso(lib, @"part_vs", @"part_fs", MTLPixelFormatRGBA16Float, YES, 2);
-        // Bloom Post Pipelines (RGBA16Float, no depth)
         g_bloom_ext_pso = make_pso(lib, @"post_vs", @"bloom_extract_fs", MTLPixelFormatRGBA16Float, NO, 0);
         g_bloom_blur_pso = make_pso(lib, @"post_vs", @"bloom_blur_fs", MTLPixelFormatRGBA16Float, NO, 0);
-        // Final Composite & Crisp 2D HUD Pipelines (BGRA8Unorm, no depth)
         g_comp_pso = make_pso(lib, @"post_vs", @"composite_fs", MTLPixelFormatBGRA8Unorm, NO, 0);
         g_hud_pso = make_pso(lib, @"hud_vs", @"hud_fs", MTLPixelFormatBGRA8Unorm, NO, 1);
         g_text_pso = make_pso(lib, @"text_vs", @"text_fs", MTLPixelFormatBGRA8Unorm, NO, 1);
@@ -1099,6 +1181,16 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
         g_depth_write = [g_device newDepthStencilStateWithDescriptor:ds];
         ds.depthWriteEnabled = NO;
         g_depth_read = [g_device newDepthStencilStateWithDescriptor:ds];
+
+        g_white_tex = make_solid_tex(255, 255, 255, 255);
+        g_black_tex = make_solid_tex(0, 0, 0, 255);
+        for (int i = 0; i < 16; i++) {
+            g_ship_diff[i] = g_white_tex;
+            g_ship_em[i] = g_black_tex;
+        }
+        g_planet_day = g_white_tex;
+        g_planet_clouds = g_black_tex;
+        g_planet_night = g_black_tex;
 
         build_font_atlas();
         init_audio();
@@ -1249,12 +1341,12 @@ void eaw_mac_render(
 
         id<MTLCommandBuffer> cmd = [g_queue commandBuffer];
 
-        // === PASS 1: HDR 3D Scene Render (into g_hdr_tex + g_depth_tex) ===
+        // === PASS 1: HDR 3D Scene Render ===
         MTLRenderPassDescriptor *hdr_rpd = [MTLRenderPassDescriptor renderPassDescriptor];
         hdr_rpd.colorAttachments[0].texture = g_hdr_tex;
         hdr_rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
         hdr_rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-        hdr_rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.003, 0.005, 0.011, 1.0);
+        hdr_rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0025, 0.004, 0.009, 1.0);
         hdr_rpd.depthAttachment.texture = g_depth_tex;
         hdr_rpd.depthAttachment.loadAction = MTLLoadActionClear;
         hdr_rpd.depthAttachment.storeAction = MTLStoreActionDontCare;
@@ -1262,29 +1354,34 @@ void eaw_mac_render(
 
         id<MTLRenderCommandEncoder> enc = [cmd renderCommandEncoderWithDescriptor:hdr_rpd];
 
-        // 1a. 3D Space Skybox + Sun Corona
         [enc setRenderPipelineState:g_bg_pso];
         [enc setDepthStencilState:g_depth_read];
         [enc setFragmentBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
-        // 1b. Opaque PBR Ships, Planets & Asteroids
         if (g_mesh_vbuf && instances && inst_len > 0) {
             [enc setRenderPipelineState:g_mesh_pso];
             [enc setDepthStencilState:g_depth_write];
             [enc setVertexBuffer:g_mesh_vbuf offset:0 atIndex:0];
             [enc setVertexBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:1];
             [enc setFragmentBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:1];
+            [enc setFragmentTexture:g_planet_clouds atIndex:2];
+            [enc setFragmentTexture:g_planet_night atIndex:3];
+
             for (size_t i = 0; i < inst_len; i++) {
                 if ((instances[i].flags & (2u | 8u)) != 0u) continue;
                 uint32_t mid = instances[i].mesh_id;
                 if (mid >= g_mesh_range_count) continue;
+                id<MTLTexture> dt = ((instances[i].flags & 4u) != 0u) ? g_planet_day : ((mid < 16) ? g_ship_diff[mid] : g_white_tex);
+                id<MTLTexture> et = (mid < 16) ? g_ship_em[mid] : g_black_tex;
+                [enc setFragmentTexture:dt atIndex:0];
+                [enc setFragmentTexture:et atIndex:1];
                 EawMeshRange r = g_mesh_ranges[mid];
                 [enc setVertexBytes:&instances[i] length:sizeof(EawMeshInstance) atIndex:2];
                 [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:r.first_vertex vertexCount:r.vertex_count];
             }
 
-            // 1c. Translucent Planetary Rings & Backface-Culled Hexagonal Deflector Shields
+            // Translucent Planetary Rings & Backface-Culled 360-deg Hex Shields
             [enc setRenderPipelineState:g_trans_pso];
             [enc setDepthStencilState:g_depth_read];
             for (size_t i = 0; i < inst_len; i++) {
@@ -1299,7 +1396,6 @@ void eaw_mac_render(
             [enc setCullMode:MTLCullModeNone];
         }
 
-        // 1d. HDR Additive Turbolasers, Torpedoes & Engine Trails
         if (beams && beam_len > 0) {
             id<MTLBuffer> bb = [g_device newBufferWithBytes:beams length:beam_len * sizeof(EawBeamInstance) options:MTLResourceStorageModeShared];
             [enc setRenderPipelineState:g_beam_pso];
@@ -1309,7 +1405,6 @@ void eaw_mac_render(
             [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:beam_len];
         }
 
-        // 1e. HDR Additive Explosions & Expanding Shockwave Rings
         if (particles && part_len > 0) {
             id<MTLBuffer> pb = [g_device newBufferWithBytes:particles length:part_len * sizeof(EawParticleInstance) options:MTLResourceStorageModeShared];
             [enc setRenderPipelineState:g_part_pso];
@@ -1332,7 +1427,7 @@ void eaw_mac_render(
         run_post_pass(cmd, g_bloom_d, g_bloom_blur_pso, g_bloom_a, &bh2);
         run_post_pass(cmd, g_bloom_c, g_bloom_blur_pso, g_bloom_d, &bv2);
 
-        // === PASS 3: ACES Filmic Composite + Crisp 2D Glass HUD ===
+        // === PASS 3: ACES Filmic Composite + AAA Chamfered Glass HUD & Proportional DIN Text ===
         MTLRenderPassDescriptor *out_rpd = [MTLRenderPassDescriptor renderPassDescriptor];
         out_rpd.colorAttachments[0].texture = drawable.texture;
         out_rpd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -1345,16 +1440,15 @@ void eaw_mac_render(
         [oenc setFragmentTexture:g_bloom_c atIndex:2];
         [oenc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
-        // 2D Tactical HUD Panels
         if (rects && rect_len > 0) {
             id<MTLBuffer> rb = [g_device newBufferWithBytes:rects length:rect_len * sizeof(EawHudRect) options:MTLResourceStorageModeShared];
             [oenc setRenderPipelineState:g_hud_pso];
             [oenc setVertexBuffer:rb offset:0 atIndex:0];
             [oenc setVertexBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:1];
+            [oenc setFragmentBytes:uniforms length:sizeof(EawFrameUniforms) atIndex:1];
             [oenc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6 instanceCount:rect_len];
         }
 
-        // 2D Retina Font Text
         if (texts && text_len > 0 && text_bytes && g_font_tex) {
             size_t total_chars = 0;
             for (size_t i = 0; i < text_len; i++) total_chars += texts[i].text_len;
@@ -1366,13 +1460,18 @@ void eaw_mac_render(
             for (size_t i = 0; i < text_len; i++) {
                 EawHudText t = texts[i];
                 if (t.text_offset + t.text_len > text_bytes_len) continue;
-                float adv = t.size * 0.62f;
-                float gw = t.size * 0.84f;
-                float gh = t.size * 1.18f;
-                float total_w = (float)t.text_len * adv;
+                float total_w = 0.0f;
+                for (uint32_t c = 0; c < t.text_len; c++) {
+                    uint8_t ch = text_bytes[t.text_offset + c];
+                    if (ch < 32 || ch > 127) ch = '?';
+                    total_w += g_glyph_adv[ch - 32] * t.size;
+                }
                 float sx = t.x;
                 if (t.align == 1) sx -= total_w * 0.5f;
                 else if (t.align == 2) sx -= total_w;
+                float gw = t.size * (48.0f / 36.0f);
+                float gh = t.size * (56.0f / 36.0f);
+                float cur_x = sx;
                 for (uint32_t c = 0; c < t.text_len; c++) {
                     uint8_t ch = text_bytes[t.text_offset + c];
                     if (ch < 32 || ch > 127) ch = '?';
@@ -1380,8 +1479,8 @@ void eaw_mac_render(
                     int col = idx % 16;
                     int row = idx / 16;
                     EawGlyphQuad q;
-                    q.x = sx + (float)c * adv;
-                    q.y = t.y;
+                    q.x = cur_x - t.size * 0.14f;
+                    q.y = t.y - t.size * 0.18f;
                     q.w = gw;
                     q.h = gh;
                     q.u0 = (float)col / 16.0f;
@@ -1390,6 +1489,7 @@ void eaw_mac_render(
                     q.v1 = (float)(row + 1) / 6.0f;
                     q.r = t.r; q.g = t.g; q.b = t.b; q.a = t.a;
                     g_glyph_scratch[qn++] = q;
+                    cur_x += g_glyph_adv[idx] * t.size;
                 }
             }
             if (qn > 0) {

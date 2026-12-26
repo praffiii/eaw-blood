@@ -9,7 +9,7 @@ Package {
         macos: Link {
             c_sources: ["mac/eaw_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unguarded-availability-new"]
-            frameworks: ["AppKit", "Metal", "QuartzCore", "AudioToolbox", "CoreGraphics", "CoreText"]
+            frameworks: ["AppKit", "Metal", "QuartzCore", "AudioToolbox", "CoreGraphics", "CoreText", "ImageIO"]
         }
     }
 }
