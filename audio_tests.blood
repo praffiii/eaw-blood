@@ -1,0 +1,16 @@
+namespace eaw
+
+test "audio synth produces non-zero bounded PCM samples" {
+    let synth = AudioSynth.new()
+    synth.trigger(.EmpireLaser)
+    synth.trigger(.ExplosionBig)
+    let buf = Vec.filled<f32>(512, 0.0)
+    synth.mix(mut buf)
+    let peak: f32 = 0.0
+    for x in buf {
+        let ax = abs_f32(x)
+        assert ax <= 1.0
+        if ax > peak { peak = ax }
+    }
+    assert peak > 0.05
+}

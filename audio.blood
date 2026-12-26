@@ -1,0 +1,196 @@
+/// Pure Blood procedural Star Wars-inspired PCM audio synthesizer (44.1 kHz).
+namespace eaw
+
+pub const AUDIO_SAMPLE_RATE: f32 = 44100.0
+priv const MAX_VOICES: u64 = 24
+
+@derive(Copy)
+pub struct Voice {
+    pub kind: SoundEvent
+    pub age: f32
+    pub duration: f32
+    pub phase: f32
+    pub phase2: f32
+    pub gain: f32
+    pub active: bool
+}
+
+pub struct AudioSynth {
+    pub voices: Vec<Voice>
+    pub rng: Rng
+    pub master_volume: f32 = 0.55
+    pub muted: bool = false
+    pub lp_state: f32 = 0.0
+}
+
+pub fn AudioSynth.new() -> AudioSynth {
+    let voices = Vec.with_capacity<Voice>(MAX_VOICES)
+    for _ in 0..MAX_VOICES {
+        voices.push(Voice { kind: .UiClick, age: 0.0, duration: 0.1, phase: 0.0, phase2: 0.0, gain: 0.0, active: false })
+    }
+    AudioSynth { voices: move voices, rng: Rng.from_seed(0x57415253) }
+}
+
+priv fn sound_params(ev: SoundEvent) -> (f32, f32) {
+    match ev {
+        .EmpireLaser => (0.14, 0.24)
+        .RebelLaser => (0.13, 0.24)
+        .Turbolaser => (0.26, 0.34)
+        .IonBolt => (0.22, 0.26)
+        .Torpedo => (0.30, 0.28)
+        .ExplosionSmall => (0.42, 0.42)
+        .ExplosionBig => (1.15, 0.65)
+        .ShieldHit => (0.16, 0.22)
+        .Hyperspace => (0.55, 0.46)
+        .TieScreech => (0.52, 0.28)
+        .UiClick => (0.06, 0.25)
+        .StationUpgrade => (0.45, 0.36)
+    }
+}
+
+pub fn AudioSynth.trigger(mut a: AudioSynth, ev: SoundEvent) {
+    if a.muted { return }
+    let (dur, gain) = sound_params(ev)
+    // Find an inactive slot or steal the oldest voice
+    let slot: u64 = 0
+    let oldest_age: f32 = -1.0
+    for i in 0..a.voices.len() {
+        if !a.voices[i].active {
+            slot = i
+            break
+        }
+        if a.voices[i].age > oldest_age {
+            oldest_age = a.voices[i].age
+            slot = i
+        }
+    }
+    a.voices[slot] = Voice {
+        kind: ev
+        age: 0.0
+        duration: dur
+        phase: 0.0
+        phase2: 0.0
+        gain
+        active: true
+    }
+}
+
+pub fn AudioSynth.trigger_all(mut a: AudioSynth, events: [SoundEvent]) {
+    // Cap per-frame spawns so giant battles stay punchy without overloading voices
+    let limit = if events.len() > 6 { 6 } else { events.len() }
+    for i in 0..limit {
+        a.trigger(events[i])
+    }
+}
+
+/// Fills `out` with mono 32-bit float PCM samples in [-1.0, 1.0].
+pub fn AudioSynth.mix(mut a: AudioSynth, mut out: [f32]) {
+    let dt = 1.0 / AUDIO_SAMPLE_RATE
+    for s in 0..out.len() {
+        if a.muted {
+            out[s] = 0.0
+            continue
+        }
+        let acc: f32 = 0.0
+        let noise = a.rng.range(-1.0, 1.0)
+        // Simple 1-pole low-pass filtered noise for deep explosions
+        a.lp_state = a.lp_state + (noise - a.lp_state) * 0.08
+
+        for i in 0..a.voices.len() {
+            if !a.voices[i].active { continue }
+            let v = a.voices[i]
+            let t = v.age / v.duration
+            if t >= 1.0 {
+                a.voices[i].active = false
+                continue
+            }
+            let sample: f32 = 0.0
+            match v.kind {
+                .RebelLaser => {
+                    let freq = 1480.0 * exp_neg(-t * 3.1) + 180.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 4.5)
+                    sample = (sin_f32(v.phase) + 0.35 * sin_f32(v.phase * 2.0)) * env
+                }
+                .EmpireLaser => {
+                    let freq = 1040.0 * exp_neg(-t * 2.8) + 140.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    v.phase2 = wrap_angle(v.phase2 + TAU * (freq * 1.48) * dt)
+                    let env = exp_neg(-t * 4.2)
+                    sample = (sin_f32(v.phase) * 0.7 + sin_f32(v.phase2) * 0.4) * env
+                }
+                .Turbolaser => {
+                    let freq = 460.0 * exp_neg(-t * 3.4) + 58.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 3.5)
+                    sample = (sin_f32(v.phase) * 0.8 + a.lp_state * 0.65) * env
+                }
+                .IonBolt => {
+                    let freq = 720.0 * exp_neg(-t * 1.8) + 210.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    v.phase2 = wrap_angle(v.phase2 + TAU * 55.0 * dt)
+                    let env = exp_neg(-t * 3.8)
+                    sample = sin_f32(v.phase) * (0.5 + 0.5 * sin_f32(v.phase2)) * env
+                }
+                .Torpedo => {
+                    let freq = 320.0 + t * 240.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = sin_f32(t * PI) * 0.9
+                    sample = (sin_f32(v.phase) * 0.45 + a.lp_state * 0.85) * env
+                }
+                .TieScreech => {
+                    // Iconic twin-ion fighter flyby howl
+                    let base = 580.0 - t * 210.0
+                    v.phase = wrap_angle(v.phase + TAU * base * dt)
+                    v.phase2 = wrap_angle(v.phase2 + TAU * (base * 1.07) * dt)
+                    let env = sin_f32(t * PI) * 0.85
+                    let harsh = sin_f32(v.phase) + 0.5 * sin_f32(v.phase * 3.0) + 0.6 * sin_f32(v.phase2 * 2.0)
+                    sample = harsh * 0.42 * env
+                }
+                .ShieldHit => {
+                    let freq = 1650.0 + sin_f32(t * 28.0) * 320.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 5.0)
+                    sample = (sin_f32(v.phase) * 0.6 + noise * 0.2) * env
+                }
+                .ExplosionSmall => {
+                    let freq = 95.0 * exp_neg(-t * 2.5) + 32.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 3.6)
+                    sample = (a.lp_state * 1.4 + sin_f32(v.phase) * 0.55) * env
+                }
+                .ExplosionBig => {
+                    let freq = 75.0 * exp_neg(-t * 2.2) + 22.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 2.4)
+                    sample = (a.lp_state * 1.8 + sin_f32(v.phase) * 0.85 + noise * 0.15 * exp_neg(-t * 7.0)) * env
+                }
+                .Hyperspace => {
+                    let freq = if t < 0.25 { 90.0 + t * 2400.0 } else { 700.0 * exp_neg(-(t - 0.25) * 5.5) + 45.0 }
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = if t < 0.25 { t * 4.0 } else { exp_neg(-(t - 0.25) * 3.8) }
+                    sample = (sin_f32(v.phase) * 0.75 + a.lp_state * 0.7) * env
+                }
+                .UiClick => {
+                    let freq = 920.0
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 7.0)
+                    sample = sin_f32(v.phase) * env
+                }
+                .StationUpgrade => {
+                    let freq = if t < 0.45 { 523.25 } else { 783.99 }
+                    v.phase = wrap_angle(v.phase + TAU * freq * dt)
+                    let env = exp_neg(-t * 2.6)
+                    sample = (sin_f32(v.phase) + 0.3 * sin_f32(v.phase * 2.0)) * env
+                }
+            }
+            v.age = v.age + dt
+            a.voices[i] = v
+            acc = acc + sample * v.gain
+        }
+
+        let scaled = acc * a.master_volume
+        // Soft limiter to prevent clipping during massive capital ship broadsides
+        out[s] = scaled / (1.0 + abs_f32(scaled))
+    }
+}
