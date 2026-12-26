@@ -130,6 +130,7 @@ pub struct InputState {
     pub dt: f32 = 0.016
     pub left_down: u32 = 0
     pub right_down: u32 = 0
+    pub middle_down: u32 = 0
     pub left_pressed: u32 = 0
     pub left_released: u32 = 0
     pub right_pressed: u32 = 0
@@ -147,6 +148,15 @@ pub struct InputState {
     pub key_esc_pressed: u32 = 0
     pub key_m_pressed: u32 = 0
     pub key_a_all_pressed: u32 = 0
+    pub key_f_pressed: u32 = 0
+    pub key_t_pressed: u32 = 0
+    pub key_h_pressed: u32 = 0
+    pub key_x_pressed: u32 = 0
+    pub key_r_pressed: u32 = 0
+    pub key_tab_pressed: u32 = 0
+    pub key_z_pressed: u32 = 0
+    pub key_v_pressed: u32 = 0
+    pub key_b_pressed: u32 = 0
     pub key_digit_pressed: i32 = -1
     pub quit_requested: u32 = 0
 }

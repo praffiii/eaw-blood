@@ -16,14 +16,16 @@ test "camera raycast hits target at screen center" {
     assert abs_f32(hit.y) < 0.001
 }
 
-test "camera zoom and pitch clamping" {
+test "camera zoom, smooth damping, and pitch clamping" {
     let cam = Camera.default_battle()
     cam.zoom(50.0)
-    assert cam.distance >= 45.0
+    assert cam.dist_goal >= 38.0
+    for _ in 0..30 { cam.step_cinematic(0.033, Vec3.zero()) }
+    assert cam.distance >= 38.0
     cam.zoom(-500.0)
-    assert cam.distance <= 560.0
+    assert cam.dist_goal <= 520.0
     cam.orbit(0.0, 10.0)
-    assert cam.pitch <= 1.38
+    assert cam.pitch_goal <= 1.38
     cam.orbit(0.0, -10.0)
-    assert cam.pitch >= 0.18
+    assert cam.pitch_goal >= 0.12
 }
