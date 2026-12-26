@@ -1,0 +1,19 @@
+/// Native macOS AppKit + Metal + CoreAudio FFI bridge.
+namespace eaw
+
+pub extern service MacEngine {
+    fn init(title: [u8], w: u32, h: u32) -> u32 = "eaw_mac_init"
+    fn upload_meshes(verts: [MeshVertex], ranges: [MeshRange]) = "eaw_mac_upload_meshes"
+    fn poll(mut inp: InputState) -> u32 = "eaw_mac_poll"
+    fn render(
+        uniforms: FrameUniforms,
+        instances: [MeshInstance],
+        beams: [BeamInstance],
+        particles: [ParticleInstance],
+        rects: [HudRect],
+        texts: [HudText],
+        text_bytes: [u8],
+    ) = "eaw_mac_render"
+    fn push_audio(samples: [f32]) = "eaw_mac_push_audio"
+    fn shutdown() = "eaw_mac_shutdown"
+}
