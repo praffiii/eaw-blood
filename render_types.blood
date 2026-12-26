@@ -1,0 +1,137 @@
+/// Shared C/Metal ABI render and input packet structures for eaw-blood.
+namespace eaw
+
+pub const INST_FLAG_SELECTED: u32 = 1
+pub const INST_FLAG_SHIELD: u32 = 2
+pub const INST_FLAG_PLANET: u32 = 4
+
+@repr(C) @derive(Copy)
+pub struct FrameUniforms {
+    pub view_proj: Mat4 = Mat4 {}
+    pub eye_x: f32 = 0.0
+    pub eye_y: f32 = 80.0
+    pub eye_z: f32 = 160.0
+    pub time: f32 = 0.0
+    pub nebula_r: f32 = 0.06
+    pub nebula_g: f32 = 0.09
+    pub nebula_b: f32 = 0.14
+    pub screen_w: f32 = 1280.0
+    pub screen_h: f32 = 800.0
+    pub shake: f32 = 0.0
+    pub mode_2d: u32 = 0
+    pub pad0: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct MeshInstance {
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    pub pz: f32 = 0.0
+    pub scale: f32 = 1.0
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub roll: f32 = 0.0
+    pub mesh_id: u32 = 0
+    pub tint_r: f32 = 1.0
+    pub tint_g: f32 = 1.0
+    pub tint_b: f32 = 1.0
+    pub glow: f32 = 0.0
+    pub flags: u32 = 0
+    pub pad0: u32 = 0
+    pub pad1: u32 = 0
+    pub pad2: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct BeamInstance {
+    pub ax: f32 = 0.0
+    pub ay: f32 = 0.0
+    pub az: f32 = 0.0
+    pub width: f32 = 1.0
+    pub bx: f32 = 0.0
+    pub by: f32 = 0.0
+    pub bz: f32 = 0.0
+    pub pad0: f32 = 0.0
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    pub alpha: f32 = 1.0
+}
+
+@repr(C) @derive(Copy)
+pub struct ParticleInstance {
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    pub pz: f32 = 0.0
+    pub size: f32 = 1.0
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    pub alpha: f32 = 1.0
+}
+
+@repr(C) @derive(Copy)
+pub struct HudRect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub r: f32 = 0.0
+    pub g: f32 = 0.0
+    pub b: f32 = 0.0
+    pub a: f32 = 1.0
+    pub br: f32 = 0.0
+    pub bg: f32 = 0.0
+    pub bb: f32 = 0.0
+    pub ba: f32 = 0.0
+}
+
+/// align: 0 = left, 1 = center, 2 = right
+@repr(C) @derive(Copy)
+pub struct HudText {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub size: f32 = 14.0
+    pub align: u32 = 0
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    pub a: f32 = 1.0
+    pub text_offset: u32 = 0
+    pub text_len: u32 = 0
+    pub pad0: u32 = 0
+    pub pad1: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct InputState {
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    pub mouse_dx: f32 = 0.0
+    pub mouse_dy: f32 = 0.0
+    pub scroll_y: f32 = 0.0
+    pub screen_w: f32 = 1280.0
+    pub screen_h: f32 = 800.0
+    pub dt: f32 = 0.016
+    pub left_down: u32 = 0
+    pub right_down: u32 = 0
+    pub left_pressed: u32 = 0
+    pub left_released: u32 = 0
+    pub right_pressed: u32 = 0
+    pub right_released: u32 = 0
+    pub shift_down: u32 = 0
+    pub ctrl_down: u32 = 0
+    pub key_w: u32 = 0
+    pub key_a: u32 = 0
+    pub key_s: u32 = 0
+    pub key_d: u32 = 0
+    pub key_q: u32 = 0
+    pub key_e: u32 = 0
+    pub key_space_pressed: u32 = 0
+    pub key_c_pressed: u32 = 0
+    pub key_esc_pressed: u32 = 0
+    pub key_m_pressed: u32 = 0
+    pub key_a_all_pressed: u32 = 0
+    pub key_digit_pressed: i32 = -1
+    pub quit_requested: u32 = 0
+}
