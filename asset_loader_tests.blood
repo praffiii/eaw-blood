@@ -9,7 +9,7 @@ test "eawm binary loader loads real compiled Star Wars models" {
     provide { std.sys.SystemFs } {
         let lib = load_mesh_library_or_fallback("assets")
         assert lib.ranges.len() == MESH_COUNT
-        // Real sculpted ISD + MC80 + X-Wing + TIE pack has > 200,000 vertices
-        assert lib.vertices.len() > 200000
+        // Real LOD0-filtered sculpted fleet pack has > 120,000 clean vertices
+        assert lib.vertices.len() > 120000
     }
 }

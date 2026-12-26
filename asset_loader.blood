@@ -20,15 +20,16 @@ priv fn read_f32_le(data: [u8], off: u64) -> f32 {
     std.f32.from_bits(read_u32_le(data, off))
 }
 
-/// Parses an `.eawm` binary buffer into ship meshes `[0..12)` and appends the procedural
-/// Mining Asteroid, Planet Sphere, Shield Sphere, Craggy Rock, and Planetary Ring meshes `[12..17)`.
+/// Parses an `.eawm` binary buffer into real sculpted meshes (ships [0..12), mining refinery [12],
+/// and real sculpted asteroid rock [13] -> slot MESH_ROCK=15), and appends the smooth high-res
+/// Planet Sphere (13), Shield Sphere (14), and Planetary Ring (16).
 pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
     if data.len() < 16 { return .None }
     let magic = read_u32_le(data, 0)
     let version = read_u32_le(data, 4)
     let mesh_count = read_u32_le(data, 8).to_u64()
     let vert_count = read_u32_le(data, 12).to_u64()
-    if magic != 0x4D574145 || version != 1 || mesh_count != 12 { return .None }
+    if magic != 0x4D574145 || version != 2 || mesh_count != 14 { return .None }
 
     let ranges_off: u64 = 16
     let verts_off: u64 = ranges_off + mesh_count * 8
@@ -36,17 +37,14 @@ pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
     if data.len() < needed { return .None }
 
     let proc_lib = build_mesh_library()
-    // Keep extra space for procedural scenery meshes [12..MESH_COUNT)
-    let extra_start = proc_lib.ranges[12].first_vertex.to_u64()
+    let extra_start = proc_lib.ranges[13].first_vertex.to_u64()
     let extra_count = proc_lib.vertices.len() - extra_start
     let vertices = Vec.with_capacity<MeshVertex>(vert_count + extra_count)
-    let ranges = Vec.with_capacity<MeshRange>(MESH_COUNT)
+    let raw_ranges = Vec.with_capacity<MeshRange>(mesh_count)
 
     for i in 0..mesh_count {
         let ro = ranges_off + i * 8
-        let first = read_u32_le(data, ro)
-        let count = read_u32_le(data, ro + 4)
-        ranges.push(MeshRange { first_vertex: first, vertex_count: count })
+        raw_ranges.push(MeshRange { first_vertex: read_u32_le(data, ro), vertex_count: read_u32_le(data, ro + 4) })
     }
 
     for i in 0..vert_count {
@@ -67,17 +65,36 @@ pub fn parse_eawm_library(data: [u8]) -> Option<MeshLibrary> {
         })
     }
 
-    // Append procedural meshes 12..17 (Mining Asteroid, Planet, Shield, Rock, Ring)
-    for id in 12..MESH_COUNT {
-        let pr = proc_lib.ranges[id]
-        let new_first = vertices.len().to_u32()
-        let p_start = pr.first_vertex.to_u64()
-        let p_end = p_start + pr.vertex_count.to_u64()
-        for k in p_start..p_end {
-            vertices.push(proc_lib.vertices[k])
-        }
-        ranges.push(MeshRange { first_vertex: new_first, vertex_count: pr.vertex_count })
+    // Build final 17-entry range table:
+    // 0..12 = ships & stations, 12 = real sculpted Mining Refinery,
+    // 13 = high-res Planet Sphere, 14 = Shield Sphere, 15 = real sculpted Asteroid Rock (raw_ranges[13]), 16 = Ring
+    let ranges = Vec.with_capacity<MeshRange>(MESH_COUNT)
+    for id in 0..13 {
+        ranges.push(raw_ranges[id])
     }
+    // 13: Planet Sphere
+    let p13 = proc_lib.ranges[13]
+    let f13 = vertices.len().to_u32()
+    for k in p13.first_vertex.to_u64()..(p13.first_vertex.to_u64() + p13.vertex_count.to_u64()) {
+        vertices.push(proc_lib.vertices[k])
+    }
+    ranges.push(MeshRange { first_vertex: f13, vertex_count: p13.vertex_count })
+    // 14: Shield Sphere
+    let p14 = proc_lib.ranges[14]
+    let f14 = vertices.len().to_u32()
+    for k in p14.first_vertex.to_u64()..(p14.first_vertex.to_u64() + p14.vertex_count.to_u64()) {
+        vertices.push(proc_lib.vertices[k])
+    }
+    ranges.push(MeshRange { first_vertex: f14, vertex_count: p14.vertex_count })
+    // 15: Real sculpted Asteroid Rock from eawm[13]
+    ranges.push(raw_ranges[13])
+    // 16: Planetary Ring
+    let p16 = proc_lib.ranges[16]
+    let f16 = vertices.len().to_u32()
+    for k in p16.first_vertex.to_u64()..(p16.first_vertex.to_u64() + p16.vertex_count.to_u64()) {
+        vertices.push(proc_lib.vertices[k])
+    }
+    ranges.push(MeshRange { first_vertex: f16, vertex_count: p16.vertex_count })
 
     .Some(MeshLibrary { vertices, ranges })
 }

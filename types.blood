@@ -431,35 +431,36 @@ pub fn battle_map(id: MapId) -> BattleMap {
     match id {
         .Endor => BattleMap {
             id,
-            planet_pos: Vec3.new(-210.0, -140.0, -320.0), planet_radius: 130.0,
-            planet_r: 0.22, planet_g: 0.52, planet_b: 0.28,
-            moon_pos: Vec3.new(240.0, -90.0, -270.0), moon_radius: 42.0,
-            nebula_r: 0.06, nebula_g: 0.14, nebula_b: 0.11,
-            asteroid_count: 18, map_half_size: 320.0
+            // Massive cinematic low-orbit planetary horizon curving across the lower-left!
+            planet_pos: Vec3.new(-320.0, -340.0, -560.0), planet_radius: 440.0,
+            planet_r: 0.85, planet_g: 0.92, planet_b: 0.88,
+            moon_pos: Vec3.new(440.0, -110.0, -640.0), moon_radius: 92.0,
+            nebula_r: 0.03, nebula_g: 0.07, nebula_b: 0.09,
+            asteroid_count: 14, map_half_size: 320.0
         }
         .Yavin => BattleMap {
             id,
-            planet_pos: Vec3.new(180.0, -155.0, -350.0), planet_radius: 165.0,
-            planet_r: 0.78, planet_g: 0.30, planet_b: 0.14,
-            moon_pos: Vec3.new(-170.0, -85.0, -250.0), moon_radius: 38.0,
-            nebula_r: 0.16, nebula_g: 0.07, nebula_b: 0.05,
-            asteroid_count: 14, map_half_size: 320.0
+            planet_pos: Vec3.new(280.0, -360.0, -620.0), planet_radius: 490.0,
+            planet_r: 1.0, planet_g: 0.92, planet_b: 0.86,
+            moon_pos: Vec3.new(-340.0, -90.0, -520.0), moon_radius: 78.0,
+            nebula_r: 0.09, nebula_g: 0.04, nebula_b: 0.03,
+            asteroid_count: 12, map_half_size: 320.0
         }
         .Coruscant => BattleMap {
             id,
-            planet_pos: Vec3.new(0.0, -195.0, -340.0), planet_radius: 180.0,
-            planet_r: 0.42, planet_g: 0.46, planet_b: 0.56,
-            moon_pos: Vec3.new(260.0, -100.0, -280.0), moon_radius: 30.0,
-            nebula_r: 0.08, nebula_g: 0.10, nebula_b: 0.18,
-            asteroid_count: 10, map_half_size: 340.0
+            planet_pos: Vec3.new(-60.0, -420.0, -600.0), planet_radius: 510.0,
+            planet_r: 0.92, planet_g: 0.94, planet_b: 1.0,
+            moon_pos: Vec3.new(450.0, -120.0, -640.0), moon_radius: 68.0,
+            nebula_r: 0.04, nebula_g: 0.06, nebula_b: 0.12,
+            asteroid_count: 8, map_half_size: 340.0
         }
         .Tatooine => BattleMap {
             id,
-            planet_pos: Vec3.new(-150.0, -140.0, -310.0), planet_radius: 120.0,
-            planet_r: 0.84, planet_g: 0.66, planet_b: 0.36,
-            moon_pos: Vec3.new(210.0, 95.0, -340.0), moon_radius: 26.0,
-            nebula_r: 0.15, nebula_g: 0.11, nebula_b: 0.06,
-            asteroid_count: 22, map_half_size: 320.0
+            planet_pos: Vec3.new(-280.0, -340.0, -560.0), planet_radius: 430.0,
+            planet_r: 1.0, planet_g: 0.95, planet_b: 0.88,
+            moon_pos: Vec3.new(380.0, 120.0, -680.0), moon_radius: 60.0,
+            nebula_r: 0.09, nebula_g: 0.06, nebula_b: 0.03,
+            asteroid_count: 16, map_half_size: 320.0
         }
     }
 }
