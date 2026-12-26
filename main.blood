@@ -402,13 +402,13 @@ priv fn pack_battle_scene(
             })
         }
 
-        // Tactical order line for selected player ships (green move line, red attack focus line)
+        // Tactical order line for selected player ships (subtle green move line, red attack focus line)
         if s.selected && s.faction == b.player_faction {
             if s.move_target is .Some(mt) {
                 beams.push(BeamInstance {
-                    ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.45
+                    ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.24
                     bx: mt.x, by: 0.5, bz: mt.z
-                    r: 0.25, g: 0.95, b: 0.52, alpha: 0.55
+                    r: 0.25, g: 0.95, b: 0.52, alpha: 0.30
                 })
             } else if s.attack_target_id is .Some(tid) {
                 if b.find_ship_idx(tid) is .Some(ti) {
@@ -417,9 +417,9 @@ priv fn pack_battle_scene(
                         .None => b.ships[ti].pos
                     }
                     beams.push(BeamInstance {
-                        ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.50
+                        ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.24
                         bx: tp.x, by: tp.y, bz: tp.z
-                        r: 1.0, g: 0.28, b: 0.24, alpha: 0.62
+                        r: 1.0, g: 0.28, b: 0.24, alpha: 0.26
                     })
                 }
             }
