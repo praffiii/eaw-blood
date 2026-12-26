@@ -693,11 +693,14 @@ pub fn build_galactic_hud(
     h.clear()
     let map_h = sh - 196.0
 
-    let gcx = sw * 0.50
-    let gcy = 56.0 + (map_h - 62.0) * 0.50
-    h.holo_ring(gcx, gcy, 220.0, 0.40, 0.74, 1.0, 0.14)
-    h.holo_ring(gcx, gcy, 440.0, 0.40, 0.74, 1.0, 0.11)
-    h.holo_ring(gcx, gcy, 680.0, 0.40, 0.74, 1.0, 0.08)
+    let gcx = sw * 0.46
+    let gcy = 56.0 + (map_h - 62.0) * 0.47
+    h.holo_ring(gcx, gcy, 250.0, 0.98, 0.84, 0.48, 0.14)
+    h.holo_ring(gcx, gcy, 510.0, 0.48, 0.78, 1.0, 0.11)
+    h.holo_ring(gcx, gcy, 800.0, 0.44, 0.72, 1.0, 0.08)
+    h.text(gcx - 102.0, gcy - 104.0, 9.5, 1, 0.98, 0.86, 0.56, 0.46, "CORE WORLDS")
+    h.text(gcx, gcy - 266.0, 9.5, 1, 0.62, 0.84, 1.0, 0.38, "MID RIM")
+    h.text(sw - 34.0, 74.0, 9.5, 2, 0.58, 0.78, 0.96, 0.40, "OUTER RIM TERRITORIES")
 
     h.panel(16.0, 12.0, sw - 32.0, 44.0, 0.018, 0.026, 0.044, 0.86, 1.0, 1.0, 1.0, 0.14)
     h.rect(16.0, 12.0, 3.0, 44.0, 0.96, 0.78, 0.26, 1.0)
