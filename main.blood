@@ -34,11 +34,11 @@ pub struct AppState {
 
 priv fn make_showcase_battle(map_id: MapId, seed: u64) -> BattleState {
     let b = BattleState.new_skirmish(map_id, .Empire, seed)
-    // Add an extra Star Destroyer and Mon Calamari flagship right near the center for an epic title backdrop!
-    let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-68.0, 4.0, -18.0), HALF_PI + 0.12, false, false)
-    let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(68.0, -3.0, 18.0), -HALF_PI - 0.12, false, false)
-    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(-35.0, 10.0, 12.0), HALF_PI, false, false)
-    b.spawn_squadron(.XWing, .Rebels, Vec3.new(35.0, 10.0, -12.0), -HALF_PI, false, false)
+    // Dramatic close-range flagship broadside framed cleanly to the right of the Main Menu sidebar!
+    let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-2.0, 4.0, -14.0), HALF_PI + 0.25, false, false)
+    let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(74.0, -4.0, 18.0), -HALF_PI - 0.18, false, false)
+    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(24.0, 12.0, 14.0), HALF_PI + 0.1, false, false)
+    b.spawn_squadron(.XWing, .Rebels, Vec3.new(50.0, 10.0, -14.0), -HALF_PI, false, false)
     b
 }
 
@@ -512,14 +512,20 @@ priv fn pack_battle_scene(
     }
 }
 
-priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
+priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
     let title = std.bytes.of_str("Star Wars: Empire at War — Blood Edition")
     if MacEngine.init(title, 1360, 860) == 0 {
         return 1
     }
     defer MacEngine.shutdown()
 
-    let mesh_lib = build_mesh_library()
+    let dir_buf = Vec.filled<u8>(512, 0)
+    let dir_len = MacEngine.asset_dir(mut dir_buf)
+    let asset_path = if dir_len > 0 { std.text.from_utf8_slice(dir_buf.view_of()[0..dir_len]) ?? "" } else { "" }
+    if !asset_path.is_empty() {
+        MacEngine.load_textures(std.bytes.of_str(asset_path))
+    }
+    let mesh_lib = load_mesh_library_or_fallback(asset_path)
     MacEngine.upload_meshes(mesh_lib.vertices, mesh_lib.ranges)
 
     let app = AppState.new()
@@ -711,7 +717,7 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-    provide { MacEngine, std.sys.SystemEnv } {
+    provide { MacEngine, std.sys.SystemEnv, std.sys.SystemFs } {
         run_game()
     }
 }

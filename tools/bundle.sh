@@ -19,6 +19,11 @@ done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/eaw-blood.icns"
 rm -rf "$icons"
 
+# Bundle compiled real 3D Star Wars meshes & textures into Contents/Resources/assets
+if [ -d assets ]; then
+    cp -R assets "$app/Contents/Resources/"
+fi
+
 # Compile optimized native Blood + Metal binary
 blood build eaw.main --release -o "$app/Contents/MacOS/eaw-blood"
 
