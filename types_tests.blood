@@ -1,0 +1,30 @@
+namespace eaw
+
+test "ship specs and rosters" {
+    let isd = ship_spec(.StarDestroyer)
+    let mc80 = ship_spec(.MonCalamari)
+    assert isd.hull > 2000.0
+    assert mc80.shield > isd.shield
+    assert isd.tech_req == 3
+    assert ShipKind.StarDestroyer.is_capital()
+    assert ShipKind.XWing.is_fighter()
+    assert ShipKind.YWing.is_bomber()
+    assert ShipKind.ImperialStation.is_station()
+
+    let emp = faction_roster(.Empire)
+    let reb = faction_roster(.Rebels)
+    assert emp[0] == .TieFighter
+    assert emp[4] == .StarDestroyer
+    assert reb[0] == .XWing
+    assert reb[4] == .MonCalamari
+}
+
+test "capital ship hardpoints" {
+    let hps = default_hardpoints(.StarDestroyer)
+    assert hps.len() == 6
+    assert hps[0].kind == .ShieldGenerator
+    let reb_hps = default_hardpoints(.MonCalamari)
+    assert reb_hps.len() == 6
+    let fighter_hps = default_hardpoints(.TieFighter)
+    assert fighter_hps.len() == 0
+}
