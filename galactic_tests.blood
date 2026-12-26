@@ -38,3 +38,18 @@ test "galactic conquest ship construction and credits" {
     assert g.planets[8].fleet_b.len() == before + 1
     assert g.credits_of(.Rebels) < 2200
 }
+
+test "galactic campaign save/load, split fleet, and auto-resolve battle" {
+    let g = GalacticState.new(.Empire, 44)
+    assert g.launch_fleet_split(.Empire, 0, 7, true)
+    assert !g.planets[0].fleet_a.is_empty() // Left garrison behind!
+    for _ in 0..100 { g.step(0.04) }
+    assert g.pending_battle_planet == .Some(7)
+    assert g.auto_resolve_pending()
+    assert g.pending_battle_planet.is_none()
+
+    let saved = g.serialize()
+    let .Some(restored) = GalacticState.deserialize(saved.view_of()) else { assert false; return }
+    assert restored.day == g.day
+    assert restored.planets[7].owner == g.planets[7].owner
+}

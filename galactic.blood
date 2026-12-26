@@ -1,10 +1,15 @@
-/// Galactic Conquest strategic star map supporting BOTH eras:
-/// Galactic Civil War (Empire vs Rebels) & The Clone Wars (Republic vs Separatists)!
+/// Galactic Conquest strategic star map supporting BOTH eras (Civil War & Clone Wars):
+/// - Planet Strategic Bonuses (-20% Shipyards, +15% Firepower, Treasury Boost)
+/// - Build Iconic Hero Flagships (Executor SSD, Falcon, Anakin Eta-2, Malevolence)
+/// - Split Fleet (Send Half) vs Move All
+/// - Instant Auto-Resolve Battle OR Live 3D Command Battle
+/// - Persistent Offline Campaign Save & Load (binary `.eaws` format)
 namespace eaw
 
 pub struct Planet {
     pub id: u64
     pub name: str
+    pub bonus_desc: str
     pub map_id: MapId
     pub x: f32
     pub y: f32
@@ -53,10 +58,13 @@ pub struct GalacticState {
     pub day: u32 = 1
     pub day_accum: f32 = 0.0
     pub paused: bool = false
+    pub sim_speed: f32 = 1.0
     pub ai_timer: f32 = 6.0
     pub rng: Rng
     pub pending_battle_planet: Option<u64> = .None
     pub campaign_winner: Option<Faction> = .None
+    pub status_banner: str = ""
+    pub status_timer: f32 = 0.0
 }
 
 pub fn GalacticState.new(player_faction: Faction, seed: u64) -> GalacticState {
@@ -77,28 +85,27 @@ pub fn GalacticState.new(player_faction: Faction, seed: u64) -> GalacticState {
     let p9_b: Vec<ShipKind> = [rb[4], rb[2], rb[0]]
 
     if era == .CivilWar {
-        planets.push(Planet { id: 0, name: "CORUSCANT", map_id: .Coruscant, x: 0.34, y: 0.44, owner: side_a, income: 420, station_level: 3, fleet_a: move p0_a, fleet_b: [], r: 0.52, g: 0.58, b: 0.72 })
-        planets.push(Planet { id: 1, name: "KUAT", map_id: .Coruscant, x: 0.49, y: 0.33, owner: side_a, income: 360, station_level: 3, fleet_a: move p1_a, fleet_b: [], r: 0.62, g: 0.66, b: 0.74 })
-        planets.push(Planet { id: 2, name: "CORELLIA", map_id: .Coruscant, x: 0.46, y: 0.58, owner: side_a, income: 300, station_level: 2, fleet_a: move p2_a, fleet_b: [], r: 0.36, g: 0.56, b: 0.78 })
-        planets.push(Planet { id: 3, name: "ENDOR", map_id: .Endor, x: 0.19, y: 0.68, owner: side_a, income: 240, station_level: 2, fleet_a: move p3_a, fleet_b: [], r: 0.25, g: 0.62, b: 0.34 })
-        planets.push(Planet { id: 4, name: "NABOO", map_id: .Endor, x: 0.59, y: 0.65, owner: .Neutral, income: 260, station_level: 1, fleet_a: [], fleet_b: [], r: 0.34, g: 0.70, b: 0.56 })
-        planets.push(Planet { id: 5, name: "TATOOINE", map_id: .Tatooine, x: 0.73, y: 0.72, owner: .Neutral, income: 200, station_level: 1, fleet_a: [], fleet_b: [], r: 0.88, g: 0.68, b: 0.36 })
-        planets.push(Planet { id: 6, name: "SULLUST", map_id: .Mustafar, x: 0.35, y: 0.75, owner: side_b, income: 290, station_level: 2, fleet_a: [], fleet_b: move p6_b, r: 0.86, g: 0.34, b: 0.16 })
-        planets.push(Planet { id: 7, name: "HOTH", map_id: .Hoth, x: 0.18, y: 0.34, owner: side_b, income: 210, station_level: 2, fleet_a: [], fleet_b: move p7_b, r: 0.78, g: 0.88, b: 0.96 })
-        planets.push(Planet { id: 8, name: "YAVIN IV", map_id: .Yavin, x: 0.67, y: 0.25, owner: side_b, income: 340, station_level: 3, fleet_a: [], fleet_b: move p8_b, r: 0.82, g: 0.36, b: 0.18 })
-        planets.push(Planet { id: 9, name: "MON CALA", map_id: .Endor, x: 0.83, y: 0.44, owner: side_b, income: 400, station_level: 3, fleet_a: [], fleet_b: move p9_b, r: 0.22, g: 0.64, b: 0.86 })
+        planets.push(Planet { id: 0, name: "CORUSCANT", bonus_desc: "+140 CR TREASURY", map_id: .Coruscant, x: 0.34, y: 0.44, owner: side_a, income: 420, station_level: 3, fleet_a: move p0_a, fleet_b: [], r: 0.52, g: 0.58, b: 0.72 })
+        planets.push(Planet { id: 1, name: "KUAT", bonus_desc: "-20% SHIP COST", map_id: .Coruscant, x: 0.49, y: 0.33, owner: side_a, income: 360, station_level: 3, fleet_a: move p1_a, fleet_b: [], r: 0.62, g: 0.66, b: 0.74 })
+        planets.push(Planet { id: 2, name: "CORELLIA", bonus_desc: "CORE SHIPYARD", map_id: .Coruscant, x: 0.46, y: 0.58, owner: side_a, income: 300, station_level: 2, fleet_a: move p2_a, fleet_b: [], r: 0.36, g: 0.56, b: 0.78 })
+        planets.push(Planet { id: 3, name: "ENDOR", bonus_desc: "TIBANNA OUTPOST", map_id: .Endor, x: 0.19, y: 0.68, owner: side_a, income: 240, station_level: 2, fleet_a: move p3_a, fleet_b: [], r: 0.25, g: 0.62, b: 0.34 })
+        planets.push(Planet { id: 4, name: "NABOO", bonus_desc: "MID-RIM TRADE HUB", map_id: .Endor, x: 0.59, y: 0.65, owner: .Neutral, income: 260, station_level: 1, fleet_a: [], fleet_b: [], r: 0.34, g: 0.70, b: 0.56 })
+        planets.push(Planet { id: 5, name: "TATOOINE", bonus_desc: "OUTER RIM SMUGGLERS", map_id: .Tatooine, x: 0.73, y: 0.72, owner: .Neutral, income: 200, station_level: 1, fleet_a: [], fleet_b: [], r: 0.88, g: 0.68, b: 0.36 })
+        planets.push(Planet { id: 6, name: "SULLUST", bonus_desc: "+15% WEAPON POWER", map_id: .Mustafar, x: 0.35, y: 0.75, owner: side_b, income: 290, station_level: 2, fleet_a: [], fleet_b: move p6_b, r: 0.86, g: 0.34, b: 0.16 })
+        planets.push(Planet { id: 7, name: "HOTH", bonus_desc: "SENSOR LISTENING POST", map_id: .Hoth, x: 0.18, y: 0.34, owner: side_b, income: 210, station_level: 2, fleet_a: [], fleet_b: move p7_b, r: 0.78, g: 0.88, b: 0.96 })
+        planets.push(Planet { id: 8, name: "YAVIN IV", bonus_desc: "+140 CR COMMAND", map_id: .Yavin, x: 0.67, y: 0.25, owner: side_b, income: 340, station_level: 3, fleet_a: [], fleet_b: move p8_b, r: 0.82, g: 0.36, b: 0.18 })
+        planets.push(Planet { id: 9, name: "MON CALA", bonus_desc: "-20% SHIP COST", map_id: .Endor, x: 0.83, y: 0.44, owner: side_b, income: 400, station_level: 3, fleet_a: [], fleet_b: move p9_b, r: 0.22, g: 0.64, b: 0.86 })
     } else {
-        // Clone Wars Galactic Conquest: Republic Core vs Separatist Outer Rim!
-        planets.push(Planet { id: 0, name: "CORUSCANT", map_id: .Coruscant, x: 0.34, y: 0.44, owner: side_a, income: 420, station_level: 3, fleet_a: move p0_a, fleet_b: [], r: 0.52, g: 0.58, b: 0.72 })
-        planets.push(Planet { id: 1, name: "KUAT", map_id: .Coruscant, x: 0.49, y: 0.33, owner: side_a, income: 360, station_level: 3, fleet_a: move p1_a, fleet_b: [], r: 0.62, g: 0.66, b: 0.74 })
-        planets.push(Planet { id: 2, name: "NABOO", map_id: .Endor, x: 0.46, y: 0.58, owner: side_a, income: 300, station_level: 2, fleet_a: move p2_a, fleet_b: [], r: 0.34, g: 0.70, b: 0.56 })
-        planets.push(Planet { id: 3, name: "KAMINO", map_id: .Hoth, x: 0.19, y: 0.68, owner: side_a, income: 320, station_level: 3, fleet_a: move p3_a, fleet_b: [], r: 0.48, g: 0.76, b: 0.96 })
-        planets.push(Planet { id: 4, name: "KASHYYYK", map_id: .Endor, x: 0.59, y: 0.65, owner: .Neutral, income: 260, station_level: 1, fleet_a: [], fleet_b: [], r: 0.28, g: 0.66, b: 0.36 })
-        planets.push(Planet { id: 5, name: "GEONOSIS", map_id: .Tatooine, x: 0.73, y: 0.72, owner: .Neutral, income: 280, station_level: 1, fleet_a: [], fleet_b: [], r: 0.88, g: 0.58, b: 0.32 })
-        planets.push(Planet { id: 6, name: "MUSTAFAR", map_id: .Mustafar, x: 0.35, y: 0.75, owner: side_b, income: 310, station_level: 2, fleet_a: [], fleet_b: move p6_b, r: 0.92, g: 0.36, b: 0.14 })
-        planets.push(Planet { id: 7, name: "CHRISTOPHSIS", map_id: .Hoth, x: 0.18, y: 0.34, owner: side_b, income: 230, station_level: 2, fleet_a: [], fleet_b: move p7_b, r: 0.68, g: 0.86, b: 1.0 })
-        planets.push(Planet { id: 8, name: "RAXUS", map_id: .Yavin, x: 0.67, y: 0.25, owner: side_b, income: 360, station_level: 3, fleet_a: [], fleet_b: move p8_b, r: 0.82, g: 0.42, b: 0.24 })
-        planets.push(Planet { id: 9, name: "UTAPAU", map_id: .Tatooine, x: 0.83, y: 0.44, owner: side_b, income: 350, station_level: 3, fleet_a: [], fleet_b: move p9_b, r: 0.82, g: 0.70, b: 0.52 })
+        planets.push(Planet { id: 0, name: "CORUSCANT", bonus_desc: "+140 CR SENATE", map_id: .Coruscant, x: 0.34, y: 0.44, owner: side_a, income: 420, station_level: 3, fleet_a: move p0_a, fleet_b: [], r: 0.52, g: 0.58, b: 0.72 })
+        planets.push(Planet { id: 1, name: "KUAT", bonus_desc: "-20% SHIP COST", map_id: .Coruscant, x: 0.49, y: 0.33, owner: side_a, income: 360, station_level: 3, fleet_a: move p1_a, fleet_b: [], r: 0.62, g: 0.66, b: 0.74 })
+        planets.push(Planet { id: 2, name: "NABOO", bonus_desc: "ROYAL SHIPYARDS", map_id: .Endor, x: 0.46, y: 0.58, owner: side_a, income: 300, station_level: 2, fleet_a: move p2_a, fleet_b: [], r: 0.34, g: 0.70, b: 0.56 })
+        planets.push(Planet { id: 3, name: "KAMINO", bonus_desc: "CLONE FLEET FOUNDRY", map_id: .Hoth, x: 0.19, y: 0.68, owner: side_a, income: 320, station_level: 3, fleet_a: move p3_a, fleet_b: [], r: 0.48, g: 0.76, b: 0.96 })
+        planets.push(Planet { id: 4, name: "KASHYYYK", bonus_desc: "MID-RIM GARRISON", map_id: .Endor, x: 0.59, y: 0.65, owner: .Neutral, income: 260, station_level: 1, fleet_a: [], fleet_b: [], r: 0.28, g: 0.66, b: 0.36 })
+        planets.push(Planet { id: 5, name: "GEONOSIS", bonus_desc: "DROID FOUNDRIES", map_id: .Tatooine, x: 0.73, y: 0.72, owner: .Neutral, income: 280, station_level: 1, fleet_a: [], fleet_b: [], r: 0.88, g: 0.58, b: 0.32 })
+        planets.push(Planet { id: 6, name: "MUSTAFAR", bonus_desc: "+15% WEAPON POWER", map_id: .Mustafar, x: 0.35, y: 0.75, owner: side_b, income: 310, station_level: 2, fleet_a: [], fleet_b: move p6_b, r: 0.92, g: 0.36, b: 0.14 })
+        planets.push(Planet { id: 7, name: "CHRISTOPHSIS", bonus_desc: "HYPERLANE JUNCTION", map_id: .Hoth, x: 0.18, y: 0.34, owner: side_b, income: 230, station_level: 2, fleet_a: [], fleet_b: move p7_b, r: 0.68, g: 0.86, b: 1.0 })
+        planets.push(Planet { id: 8, name: "RAXUS", bonus_desc: "+140 CR CIS SENATE", map_id: .Yavin, x: 0.67, y: 0.25, owner: side_b, income: 360, station_level: 3, fleet_a: [], fleet_b: move p8_b, r: 0.82, g: 0.42, b: 0.24 })
+        planets.push(Planet { id: 9, name: "UTAPAU", bonus_desc: "-20% SHIP COST", map_id: .Tatooine, x: 0.83, y: 0.44, owner: side_b, income: 350, station_level: 3, fleet_a: [], fleet_b: move p9_b, r: 0.82, g: 0.70, b: 0.52 })
     }
 
     let lanes: Vec<HyperspaceLane> = [
@@ -131,9 +138,42 @@ pub fn GalacticState.new(player_faction: Faction, seed: u64) -> GalacticState {
     }
 }
 
+pub fn GalacticState.set_banner(mut g: GalacticState, msg: str) {
+    g.status_banner = msg.clone()
+    g.status_timer = 4.5
+}
+
 pub fn GalacticState.are_connected(g: GalacticState, a: u64, b: u64) -> bool {
     for l in g.lanes {
         if (l.a == a && l.b == b) || (l.a == b && l.b == a) { return true }
+    }
+    false
+}
+
+/// Strategic planet discount (-20% ship build cost if owning Kuat [1] or Mon Cala/Utapau [9]!).
+pub fn GalacticState.ship_cost_for(g: GalacticState, f: Faction, kind: ShipKind) -> u32 {
+    let base = ship_spec(kind).cost
+    let has_yard = g.planets[1].owner == f || g.planets[9].owner == f
+    if has_yard { (base * 80) / 100 } else { base }
+}
+
+/// Strategic planet firepower bonus (+15% damage if owning Sullust/Mustafar [6]!).
+pub fn GalacticState.dmg_multiplier(g: GalacticState, f: Faction) -> f32 {
+    if g.planets[6].owner == f { 1.15 } else { 1.0 }
+}
+
+pub fn GalacticState.has_hero(g: GalacticState, f: Faction) -> bool {
+    for p in g.planets {
+        if f == g.side_a {
+            for k in p.fleet_a { if k.is_hero() { return true } }
+        } else if f == g.side_b {
+            for k in p.fleet_b { if k.is_hero() { return true } }
+        }
+    }
+    for tr in g.transits {
+        if tr.info.faction == f {
+            for k in tr.ships { if k.is_hero() { return true } }
+        }
     }
     false
 }
@@ -162,12 +202,17 @@ pub fn GalacticState.spend(mut g: GalacticState, f: Faction, amount: u32) -> boo
 pub fn GalacticState.build_ship(mut g: GalacticState, planet_idx: u64, faction: Faction, kind: ShipKind) -> bool {
     if planet_idx >= g.planets.len() { return false }
     if g.planets[planet_idx].owner != faction || kind.faction() != faction { return false }
+    if kind.is_hero() && g.has_hero(faction) { return false }
     let sp = ship_spec(kind)
     if g.planets[planet_idx].station_level < sp.tech_req { return false }
-    if !g.spend(faction, sp.cost) { return false }
+    let cost = g.ship_cost_for(faction, kind)
+    if !g.spend(faction, cost) { return false }
     if faction == g.side_a { g.planets[planet_idx].fleet_a.push(kind) }
     else if faction == g.side_b { g.planets[planet_idx].fleet_b.push(kind) }
     else { return false }
+    if faction == g.player_faction {
+        g.set_banner("COMMISSIONED ${kind.name()} AT ${g.planets[planet_idx].name}")
+    }
     true
 }
 
@@ -179,21 +224,36 @@ pub fn GalacticState.upgrade_planet_station(mut g: GalacticState, planet_idx: u6
     let cost = tech_upgrade_cost(cur)
     if !g.spend(faction, cost) { return false }
     g.planets[planet_idx].station_level = cur + 1
+    if faction == g.player_faction {
+        g.set_banner("${g.planets[planet_idx].name} ORBITAL STATION UPGRADED TO LV ${cur + 1}")
+    }
     true
 }
 
-pub fn GalacticState.launch_fleet(mut g: GalacticState, faction: Faction, from_idx: u64, to_idx: u64) -> bool {
+/// Launches either the entire stationed fleet (`half_only = false`) or half of it (`half_only = true`)!
+pub fn GalacticState.launch_fleet_split(mut g: GalacticState, faction: Faction, from_idx: u64, to_idx: u64, half_only: bool) -> bool {
     if from_idx >= g.planets.len() || to_idx >= g.planets.len() || from_idx == to_idx { return false }
     if !g.are_connected(from_idx, to_idx) { return false }
     let moving = Vec.new<ShipKind>()
+    let kept = Vec.new<ShipKind>()
     if faction == g.side_a {
-        if g.planets[from_idx].fleet_a.is_empty() { return false }
-        for k in g.planets[from_idx].fleet_a { moving.push(k) }
-        g.planets[from_idx].fleet_a.clear()
+        let total = g.planets[from_idx].fleet_a.len()
+        if total == 0 { return false }
+        let send_n = if half_only && total > 1 { (total + 1) / 2 } else { total }
+        for i in 0..total {
+            if i < send_n { moving.push(g.planets[from_idx].fleet_a[i]) }
+            else { kept.push(g.planets[from_idx].fleet_a[i]) }
+        }
+        g.planets[from_idx].fleet_a = move kept
     } else if faction == g.side_b {
-        if g.planets[from_idx].fleet_b.is_empty() { return false }
-        for k in g.planets[from_idx].fleet_b { moving.push(k) }
-        g.planets[from_idx].fleet_b.clear()
+        let total = g.planets[from_idx].fleet_b.len()
+        if total == 0 { return false }
+        let send_n = if half_only && total > 1 { (total + 1) / 2 } else { total }
+        for i in 0..total {
+            if i < send_n { moving.push(g.planets[from_idx].fleet_b[i]) }
+            else { kept.push(g.planets[from_idx].fleet_b[i]) }
+        }
+        g.planets[from_idx].fleet_b = move kept
     } else {
         return false
     }
@@ -203,6 +263,75 @@ pub fn GalacticState.launch_fleet(mut g: GalacticState, faction: Faction, from_i
         ships: move moving
     })
     true
+}
+
+pub fn GalacticState.launch_fleet(mut g: GalacticState, faction: Faction, from_idx: u64, to_idx: u64) -> bool {
+    g.launch_fleet_split(faction, from_idx, to_idx, false)
+}
+
+priv fn fleet_power(ships: [ShipKind]) -> f32 {
+    let p: f32 = 0.0
+    for k in ships {
+        let sp = ship_spec(k)
+        p = p + (sp.hull + sp.shield) * (if k.is_hero() { 1.45 } else { 1.0 })
+    }
+    p
+}
+
+/// Instant strategic Auto-Resolve for the pending planetary battle!
+pub fn GalacticState.auto_resolve_pending(mut g: GalacticState) -> bool {
+    let .Some(pidx) = g.pending_battle_planet else { return false }
+    if pidx >= g.planets.len() { return false }
+    let pa = fleet_power(g.planets[pidx].fleet_a.view_of()) * g.dmg_multiplier(g.side_a)
+        + (if g.planets[pidx].owner == g.side_a { g.planets[pidx].station_level.to_f64().to_f32() * 1600.0 } else { 0.0 })
+    let pb = fleet_power(g.planets[pidx].fleet_b.view_of()) * g.dmg_multiplier(g.side_b)
+        + (if g.planets[pidx].owner == g.side_b { g.planets[pidx].station_level.to_f64().to_f32() * 1600.0 } else { 0.0 })
+    let win = if pa >= pb { g.side_a } else { g.side_b }
+    let ratio = if win == g.side_a { clamp_f32(pb / std.f32.max(1.0, pa), 0.0, 0.85) } else { clamp_f32(pa / std.f32.max(1.0, pb), 0.0, 0.85) }
+    let surv_a = Vec.new<ShipKind>()
+    let surv_b = Vec.new<ShipKind>()
+    if win == g.side_a {
+        let n = g.planets[pidx].fleet_a.len()
+        let keep = std.f32.max(1.0, (n.to_f64().to_f32() * (1.0 - ratio * 0.65))).to_u64()
+        for i in 0..n { if i < keep { surv_a.push(g.planets[pidx].fleet_a[i]) } }
+    } else {
+        let n = g.planets[pidx].fleet_b.len()
+        let keep = std.f32.max(1.0, (n.to_f64().to_f32() * (1.0 - ratio * 0.65))).to_u64()
+        for i in 0..n { if i < keep { surv_b.push(g.planets[pidx].fleet_b[i]) } }
+    }
+    let pname = g.planets[pidx].name.clone()
+    g.apply_battle_result(pidx, win, surv_a.view_of(), surv_b.view_of())
+    g.set_banner("AUTO-RESOLVED $pname - ${win.label()} VICTORIOUS")
+    true
+}
+
+/// Handles a player Hyperspace Retreat from a Galactic Conquest battle (sends surviving ships to nearest friendly world!).
+pub fn GalacticState.apply_retreat(mut g: GalacticState, planet_idx: u64, retreating_f: Faction, surviving: [ShipKind]) {
+    if planet_idx >= g.planets.len() { return }
+    // Clear retreating faction's ships from contested world
+    if retreating_f == g.side_a { g.planets[planet_idx].fleet_a.clear() }
+    else if retreating_f == g.side_b { g.planets[planet_idx].fleet_b.clear() }
+    // Find nearest friendly planet to receive retreating ships
+    let dest: Option<u64> = .None
+    for i in 0..g.planets.len() {
+        if g.planets[i].owner == retreating_f && g.are_connected(planet_idx, i) {
+            dest = .Some(i)
+            break
+        }
+    }
+    if dest.is_none() {
+        for i in 0..g.planets.len() {
+            if g.planets[i].owner == retreating_f { dest = .Some(i); break }
+        }
+    }
+    if dest is .Some(di) {
+        for k in surviving {
+            if retreating_f == g.side_a { g.planets[di].fleet_a.push(k) }
+            else if retreating_f == g.side_b { g.planets[di].fleet_b.push(k) }
+        }
+        g.set_banner("FLEET SAFELY RETREATED TO ${g.planets[di].name}")
+    }
+    g.pending_battle_planet = .None
 }
 
 pub fn GalacticState.apply_battle_result(mut g: GalacticState, planet_idx: u64, winner: Faction, surviving_a: [ShipKind], surviving_b: [ShipKind]) {
@@ -229,17 +358,109 @@ pub fn GalacticState.apply_battle_result(mut g: GalacticState, planet_idx: u64, 
     else if b_worlds == 0 { g.campaign_winner = .Some(g.side_a) }
 }
 
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255).to_u8())
+    out.push(((v >> 8) & 255).to_u8())
+    out.push(((v >> 16) & 255).to_u8())
+    out.push(((v >> 24) & 255).to_u8())
+}
+
+priv fn read_u32_le_sv(data: [u8], off: u64) -> u32 {
+    data[off].to_u32() | (data[off + 1].to_u32() << 8) | (data[off + 2].to_u32() << 16) | (data[off + 3].to_u32() << 24)
+}
+
+/// Serializes the entire Galactic Conquest campaign to binary bytes (`EAWS` v1).
+pub fn GalacticState.serialize(g: GalacticState) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(512)
+    push_u32_le(mut out, 0x53574145) // "EAWS"
+    push_u32_le(mut out, 1)
+    push_u32_le(mut out, g.player_faction.to_u32())
+    push_u32_le(mut out, g.credits_a.to_u64().to_u32())
+    push_u32_le(mut out, g.credits_b.to_u64().to_u32())
+    push_u32_le(mut out, g.day)
+    push_u32_le(mut out, g.selected_planet.to_u32())
+    push_u32_le(mut out, g.planets.len().to_u32())
+    for p in g.planets {
+        push_u32_le(mut out, p.owner.to_u32())
+        push_u32_le(mut out, p.station_level)
+        push_u32_le(mut out, p.fleet_a.len().to_u32())
+        for k in p.fleet_a { push_u32_le(mut out, k.mesh_id()) }
+        push_u32_le(mut out, p.fleet_b.len().to_u32())
+        for k in p.fleet_b { push_u32_le(mut out, k.mesh_id()) }
+    }
+    out
+}
+
+pub fn GalacticState.deserialize(data: [u8]) -> Option<GalacticState> {
+    if data.len() < 32 { return .None }
+    if read_u32_le_sv(data, 0) != 0x53574145 || read_u32_le_sv(data, 4) != 1 { return .None }
+    let pf = Faction.from_u32(read_u32_le_sv(data, 8))
+    let g = GalacticState.new(pf, 909)
+    g.credits_a = read_u32_le_sv(data, 12).to_f64().to_f32()
+    g.credits_b = read_u32_le_sv(data, 16).to_f64().to_f32()
+    g.day = read_u32_le_sv(data, 20)
+    let sel = read_u32_le_sv(data, 24).to_u64()
+    let pcount = read_u32_le_sv(data, 28).to_u64()
+    if pcount != g.planets.len() { return .None }
+    g.selected_planet = if sel < pcount { sel } else { 0 }
+    let off: u64 = 32
+    for i in 0..pcount {
+        if off + 12 > data.len() { return .None }
+        g.planets[i].owner = Faction.from_u32(read_u32_le_sv(data, off))
+        g.planets[i].station_level = read_u32_le_sv(data, off + 4)
+        let na = read_u32_le_sv(data, off + 8).to_u64()
+        off = off + 12
+        g.planets[i].fleet_a.clear()
+        if off + na * 4 + 4 > data.len() { return .None }
+        for _ in 0..na {
+            g.planets[i].fleet_a.push(ShipKind.from_u32(read_u32_le_sv(data, off)))
+            off = off + 4
+        }
+        let nb = read_u32_le_sv(data, off).to_u64()
+        off = off + 4
+        g.planets[i].fleet_b.clear()
+        if off + nb * 4 > data.len() { return .None }
+        for _ in 0..nb {
+            g.planets[i].fleet_b.push(ShipKind.from_u32(read_u32_le_sv(data, off)))
+            off = off + 4
+        }
+    }
+    g.set_banner("CAMPAIGN LOADED - DAY ${g.day}")
+    .Some(move g)
+}
+
+pub fn GalacticState.save_to_file(g: GalacticState, path: str) -> bool needs { std.sys.Fs } {
+    let bytes = g.serialize()
+    try {
+        std.sys.Fs.write(path, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn GalacticState.load_from_file(path: str) -> Option<GalacticState> needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] }
+    if bytes.is_empty() { return .None }
+    GalacticState.deserialize(bytes.view_of())
+}
+
 pub fn GalacticState.step(mut g: GalacticState, dt: f32) {
+    if g.status_timer > 0.0 {
+        g.status_timer = std.f32.max(0.0, g.status_timer - dt)
+    }
     if g.paused || g.pending_battle_planet.is_some() || g.campaign_winner.is_some() { return }
-    let step_dt = clamp_f32(dt, 0.001, 0.05)
+    let step_dt = clamp_f32(dt * g.sim_speed, 0.001, 0.08)
 
     g.day_accum = g.day_accum + step_dt
     if g.day_accum >= 2.5 {
         g.day_accum = g.day_accum - 2.5
         g.day = g.day + 1
         for p in g.planets {
-            if p.owner == g.side_a { g.credits_a = g.credits_a + p.income.to_f64().to_f32() }
-            else if p.owner == g.side_b { g.credits_b = g.credits_b + p.income.to_f64().to_f32() }
+            let bonus: u32 = if p.id == 0 || p.id == 8 { 140 } else { 0 }
+            let inc = (p.income + bonus).to_f64().to_f32()
+            if p.owner == g.side_a { g.credits_a = g.credits_a + inc }
+            else if p.owner == g.side_b { g.credits_b = g.credits_b + inc }
         }
     }
 
@@ -256,6 +477,7 @@ pub fn GalacticState.step(mut g: GalacticState, dt: f32) {
             }
             if g.planets[dest].owner == .Neutral {
                 g.planets[dest].owner = fac
+                g.set_banner("${fac.label()} CLAIMED ${g.planets[dest].name}")
             } else if g.planets[dest].owner != fac {
                 g.pending_battle_planet = .Some(dest)
             }
