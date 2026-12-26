@@ -32,6 +32,10 @@ SFX_CLIPS = [
     (9,  "tie_screech",     "audioclips/engine01_tiefighter.wav",        1.60, 0.76),
     (10, "ui_click",        "audioclips/beep01_toggle.wav",              0.45, 0.65),
     (11, "station_upgrade", "audioclips/beep06_positive.wav",            0.90, 0.80),
+    (12, "alert_warning",   "audioclips/beep_warning.mp3",               0.85, 0.72),
+    (13, "target_lock",     "audioclips/beep_targetlock.wav",            0.60, 0.68),
+    (14, "ability_surge",   "audioclips/weapon_plasma.wav",              1.15, 0.85),
+    (15, "droid_chirp",     "audioclips/r2d2.wav",                       1.10, 0.75),
 ]
 
 # Looping orchestral Star Wars themes (0=menu, 1=battle_civilwar, 2=battle_clonewars, 3=galactic)
