@@ -1,0 +1,52 @@
+namespace eaw
+
+test "skirmish initialization spawns both stations and fleets" {
+    let b = BattleState.new_skirmish(.Endor, .Empire, 101)
+    assert b.station_alive(.Empire)
+    assert b.station_alive(.Rebels)
+    assert b.ships.len() >= 14
+    assert b.credits_of(.Empire) == 1400
+    assert b.credits_of(.Rebels) == 1400
+}
+
+test "reinforcements and station tech upgrade work" {
+    let b = BattleState.new_skirmish(.Yavin, .Empire, 7)
+    // Tech starts at 2, ISD requires tech 3 -> refused before upgrade
+    assert !b.request_reinforcement(.Empire, .StarDestroyer, Vec3.new(-100.0, 0.0, 0.0))
+    // Upgrade tech 2 -> 3 costs 1350
+    assert b.upgrade_tech(.Empire)
+    assert b.tech_of(.Empire) == 3
+    // Give credits and warp in an ISD!
+    b.credits_empire = 2000.0
+    assert b.request_reinforcement(.Empire, .StarDestroyer, Vec3.new(-90.0, 0.0, 0.0))
+    assert b.credits_of(.Empire) == 400
+}
+
+test "bomber proton torpedoes bypass deflector shields to damage hardpoints" {
+    let b = BattleState.new_skirmish(.Coruscant, .Rebels, 9)
+    b.ships.clear()
+    let isd_id = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(0.0, 0.0, 0.0), 0.0, false, false)
+    let .Some(idx) = b.find_ship_idx(isd_id) else { assert false; return }
+    let shield_before = b.ships[idx].shield
+    let hull_before = b.ships[idx].hull
+    // Spawn a Rebel Y-Wing right in front firing torpedoes
+    let _ = b.spawn_ship(.YWing, .Rebels, Vec3.new(0.0, 0.0, 35.0), PI, false, false)
+    for _ in 0..160 {
+        b.step(0.025)
+    }
+    assert b.ships[idx].hull < hull_before
+    // Shield untouched by proton torpedoes!
+    assert b.ships[idx].shield >= shield_before - 1.0
+}
+
+test "simulation steps cleanly with combat and particles" {
+    let b = BattleState.new_skirmish(.Tatooine, .Empire, 55)
+    // Order all Empire ships to advance toward center
+    b.select_all_combat()
+    b.issue_move_order(Vec3.new(120.0, 0.0, 0.0))
+    for _ in 0..200 {
+        b.step(0.033)
+    }
+    assert b.elapsed > 6.0
+    assert b.credits_of(.Empire) > 1400
+}
