@@ -1,6 +1,604 @@
-/// Entry point for eaw-blood.
+/// Main game loop and render packet builder for eaw-blood (Star Wars: Empire at War in Blood + Metal).
 namespace eaw
 
-pub fn main() -> u8 {
+@derive(Copy, Eq, Show)
+pub enum ScreenMode {
+    MainMenu
+    SpaceBattle
+    GalacticMap
+}
+
+pub struct AppState {
+    pub mode: ScreenMode = .MainMenu
+    pub chosen_faction: Faction = .Empire
+    pub chosen_map: MapId = .Endor
+    pub battle: BattleState
+    pub ai: SkirmishAi
+    pub galactic: GalacticState
+    pub camera: Camera
+    pub audio: AudioSynth
+    pub hud: HudFrame
+    pub time: f32 = 0.0
+    pub drag_active: bool = false
+    pub drag_x0: f32 = 0.0
+    pub drag_y0: f32 = 0.0
+    pub right_dragging: bool = false
+    pub right_drag_dist: f32 = 0.0
+    pub seed_counter: u64 = 1001
+    // Reusable render buffers (zero per-frame heap churn after warm-up)
+    pub instances: Vec<MeshInstance>
+    pub beams: Vec<BeamInstance>
+    pub particles: Vec<ParticleInstance>
+    pub audio_chunk: Vec<f32>
+}
+
+priv fn make_showcase_battle(map_id: MapId, seed: u64) -> BattleState {
+    let b = BattleState.new_skirmish(map_id, .Empire, seed)
+    // Add an extra Star Destroyer and Mon Calamari flagship right near the center for an epic title backdrop!
+    let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-68.0, 4.0, -18.0), HALF_PI + 0.12, false, false)
+    let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(68.0, -3.0, 18.0), -HALF_PI - 0.12, false, false)
+    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(-35.0, 10.0, 12.0), HALF_PI, false, false)
+    b.spawn_squadron(.XWing, .Rebels, Vec3.new(35.0, 10.0, -12.0), -HALF_PI, false, false)
+    b
+}
+
+priv fn AppState.new() -> AppState {
+    let cam = Camera.default_battle()
+    cam.cinematic = true
+    cam.distance = 135.0
+    cam.target = Vec3.zero()
+    AppState {
+        mode: .MainMenu
+        chosen_faction: .Empire
+        chosen_map: .Endor
+        battle: make_showcase_battle(.Endor, 777)
+        ai: SkirmishAi.new(.Rebels)
+        galactic: GalacticState.new(.Empire, 888)
+        camera: cam
+        audio: AudioSynth.new()
+        hud: HudFrame.new()
+        instances: Vec.with_capacity<MeshInstance>(256)
+        beams: Vec.with_capacity<BeamInstance>(512)
+        particles: Vec.with_capacity<ParticleInstance>(512)
+        audio_chunk: Vec.filled<f32>(1024, 0.0)
+    }
+}
+
+priv fn AppState.start_skirmish(mut app: AppState) {
+    app.seed_counter = app.seed_counter + 1
+    app.battle = BattleState.new_skirmish(app.chosen_map, app.chosen_faction, app.seed_counter)
+    app.ai = SkirmishAi.new(app.chosen_faction.enemy())
+    app.camera = Camera.default_battle()
+    app.camera.target = if app.chosen_faction == .Empire { Vec3.new(-130.0, 0.0, 0.0) } else { Vec3.new(130.0, 0.0, 0.0) }
+    app.camera.yaw = if app.chosen_faction == .Empire { 0.0 } else { PI }
+    app.mode = .SpaceBattle
+    app.audio.trigger(.Hyperspace)
+}
+
+priv fn AppState.start_galactic(mut app: AppState) {
+    app.seed_counter = app.seed_counter + 1
+    app.galactic = GalacticState.new(app.chosen_faction, app.seed_counter)
+    app.mode = .GalacticMap
+    app.audio.trigger(.UiClick)
+}
+
+priv fn AppState.launch_galactic_battle(mut app: AppState, planet_idx: u64) {
+    if planet_idx >= app.galactic.planets.len() { return }
+    app.seed_counter = app.seed_counter + 1
+    let p = app.galactic.planets[planet_idx]
+    let emp_copy = Vec.new<ShipKind>()
+    for k in p.emp_fleet { emp_copy.push(k) }
+    let reb_copy = Vec.new<ShipKind>()
+    for k in p.reb_fleet { reb_copy.push(k) }
+    app.battle = BattleState.new_galactic_battle(
+        p.map_id,
+        planet_idx,
+        app.galactic.player_faction,
+        emp_copy.view_of(),
+        reb_copy.view_of(),
+        p.owner,
+        p.station_level,
+        app.seed_counter,
+    )
+    app.ai = SkirmishAi.new(app.galactic.enemy_faction)
+    app.camera = Camera.default_battle()
+    app.camera.target = if app.galactic.player_faction == .Empire { Vec3.new(-100.0, 0.0, 0.0) } else { Vec3.new(100.0, 0.0, 0.0) }
+    app.mode = .SpaceBattle
+    app.audio.trigger(.Hyperspace)
+}
+
+priv fn AppState.finish_galactic_battle(mut app: AppState) {
+    let win = app.battle.winner ?? .Neutral
+    let emp_surv = Vec.new<ShipKind>()
+    let reb_surv = Vec.new<ShipKind>()
+    for s in app.battle.ships {
+        if !s.alive || s.is_garrison || s.kind.is_station() { continue }
+        if s.faction == .Empire { emp_surv.push(s.kind) }
+        else if s.faction == .Rebels { reb_surv.push(s.kind) }
+    }
+    app.galactic.apply_battle_result(app.battle.galactic_planet_idx, win, emp_surv.view_of(), reb_surv.view_of())
+    app.mode = .GalacticMap
+    app.audio.trigger(.UiClick)
+}
+
+priv fn AppState.handle_ui_action(mut app: AppState, act: UiAction) {
+    match act {
+        .None => {}
+        .PickFaction(f) => {
+            app.chosen_faction = f
+            app.audio.trigger(.UiClick)
+        }
+        .PickMap(m) => {
+            app.chosen_map = m
+            app.battle = make_showcase_battle(m, app.seed_counter + 1)
+            app.audio.trigger(.UiClick)
+        }
+        .StartSkirmish => app.start_skirmish()
+        .StartGalactic => app.start_galactic()
+        .Reinforce(k) => {
+            if app.battle.pending_reinforce == .Some(k) {
+                app.battle.pending_reinforce = .None
+            } else {
+                app.battle.pending_reinforce = .Some(k)
+            }
+            app.audio.trigger(.UiClick)
+        }
+        .UpgradeTech => {
+            let _ = app.battle.upgrade_tech(app.battle.player_faction)
+        }
+        .TogglePause => {
+            app.battle.paused = !app.battle.paused
+            app.audio.trigger(.UiClick)
+        }
+        .ToggleCinematic => {
+            app.camera.cinematic = !app.camera.cinematic
+            if !app.camera.cinematic {
+                app.camera.pitch = 0.74
+                app.camera.distance = 200.0
+            }
+            app.audio.trigger(.UiClick)
+        }
+        .ToggleMute => {
+            app.audio.muted = !app.audio.muted
+        }
+        .BackToMenu => {
+            app.mode = .MainMenu
+            app.battle = make_showcase_battle(app.chosen_map, app.seed_counter + 7)
+            app.camera.cinematic = true
+            app.camera.distance = 135.0
+            app.camera.target = Vec3.zero()
+            app.audio.trigger(.UiClick)
+        }
+        .RestartBattle => app.start_skirmish()
+        .ReturnToGalaxy => app.finish_galactic_battle()
+        .GalacticSelectPlanet(idx) => {
+            app.galactic.selected_planet = idx
+            app.audio.trigger(.UiClick)
+        }
+        .GalacticBuildShip(k) => {
+            if app.galactic.build_ship(app.galactic.selected_planet, app.galactic.player_faction, k) {
+                app.audio.trigger(.StationUpgrade)
+            }
+        }
+        .GalacticUpgradeStation => {
+            if app.galactic.upgrade_planet_station(app.galactic.selected_planet, app.galactic.player_faction) {
+                app.audio.trigger(.StationUpgrade)
+            }
+        }
+        .GalacticLaunchTo(dest) => {
+            if app.galactic.launch_fleet(app.galactic.player_faction, app.galactic.selected_planet, dest) {
+                app.audio.trigger(.Hyperspace)
+            }
+        }
+        .GalacticTogglePause => {
+            app.galactic.paused = !app.galactic.paused
+            app.audio.trigger(.UiClick)
+        }
+    }
+}
+
+priv fn AppState.handle_battle_input(mut app: AppState, inp: InputState, vp: Mat4) {
+    let dt = inp.dt
+    if inp.key_space_pressed == 1 {
+        app.battle.paused = !app.battle.paused
+        app.audio.trigger(.UiClick)
+    }
+    if inp.key_c_pressed == 1 {
+        app.handle_ui_action(.ToggleCinematic)
+    }
+    if inp.key_m_pressed == 1 {
+        app.audio.muted = !app.audio.muted
+    }
+    if inp.key_esc_pressed == 1 {
+        if app.battle.pending_reinforce.is_some() {
+            app.battle.pending_reinforce = .None
+        } else {
+            app.battle.clear_selection()
+        }
+    }
+    if inp.key_a_all_pressed == 1 {
+        app.battle.select_all_combat()
+        app.audio.trigger(.UiClick)
+    }
+
+    // Control groups 1..9 (Ctrl/Cmd + digit assigns, bare digit recalls)
+    if inp.key_digit_pressed >= 1 && inp.key_digit_pressed <= 9 {
+        let g = inp.key_digit_pressed.to_u8()
+        if inp.ctrl_down == 1 {
+            app.battle.assign_control_group(g)
+        } else {
+            app.battle.recall_control_group(g)
+        }
+        app.audio.trigger(.UiClick)
+    }
+
+    // Camera pan/orbit/zoom (when not in cinematic camera)
+    if !app.camera.cinematic {
+        let right_in: f32 = (if inp.key_d == 1 { 1.0 } else { 0.0 }) - (if inp.key_a == 1 { 1.0 } else { 0.0 })
+        let fwd_in: f32 = (if inp.key_w == 1 { 1.0 } else { 0.0 }) - (if inp.key_s == 1 { 1.0 } else { 0.0 })
+        if right_in != 0.0 || fwd_in != 0.0 {
+            app.camera.pan(right_in * dt * 1.15, fwd_in * dt * 1.15, app.battle.map.map_half_size)
+        }
+        let orbit_in: f32 = (if inp.key_e == 1 { 1.0 } else { 0.0 }) - (if inp.key_q == 1 { 1.0 } else { 0.0 })
+        if orbit_in != 0.0 {
+            app.camera.orbit(orbit_in * dt * 1.6, 0.0)
+        }
+        if abs_f32(inp.scroll_y) > 0.001 {
+            app.camera.zoom(inp.scroll_y)
+        }
+    }
+
+    // Left mouse press: HUD button, minimap jump, pending reinforcement drop, or start box-select
+    if inp.left_pressed == 1 {
+        let act = app.hud.hit_button(inp.mouse_x, inp.mouse_y)
+        if act != .None {
+            app.handle_ui_action(act)
+            return
+        }
+        if !app.camera.cinematic && app.hud.in_minimap(inp.mouse_x, inp.mouse_y) {
+            app.camera.target = app.hud.minimap_to_world(inp.mouse_x, inp.mouse_y, app.battle.map.map_half_size)
+            return
+        }
+        // Ignore clicks inside the bottom HUD bar
+        if inp.mouse_y > inp.screen_h - 118.0 && inp.mouse_y < inp.screen_h && !app.camera.cinematic {
+            return
+        }
+        if app.battle.pending_reinforce is .Some(rk) {
+            if app.camera.screen_to_plane_y0(inp.mouse_x, inp.mouse_y, inp.screen_w, inp.screen_h) is .Some(wp) {
+                if app.battle.request_reinforcement(app.battle.player_faction, rk, wp) {
+                    app.battle.pending_reinforce = .None
+                }
+            }
+            return
+        }
+        app.drag_active = true
+        app.drag_x0 = inp.mouse_x
+        app.drag_y0 = inp.mouse_y
+    }
+
+    if inp.left_released == 1 && app.drag_active {
+        app.drag_active = false
+        let dist = Vec2.dist(Vec2.new(app.drag_x0, app.drag_y0), Vec2.new(inp.mouse_x, inp.mouse_y))
+        let additive = inp.shift_down == 1
+        if dist > 8.0 {
+            app.battle.select_in_box(vp, inp.screen_w, inp.screen_h, app.drag_x0, app.drag_y0, inp.mouse_x, inp.mouse_y, additive)
+        } else {
+            if !additive { app.battle.clear_selection() }
+            if app.battle.pick_ship_screen(vp, inp.screen_w, inp.screen_h, inp.mouse_x, inp.mouse_y) is .Some(sidx) {
+                if app.battle.ships[sidx].faction == app.battle.player_faction {
+                    app.battle.ships[sidx].selected = true
+                    app.audio.trigger(.UiClick)
+                }
+            }
+        }
+    }
+
+    // Right mouse: short click = move / attack / target hardpoint; drag = orbit 3D camera!
+    if inp.right_pressed == 1 {
+        app.right_dragging = true
+        app.right_drag_dist = 0.0
+    }
+    if inp.right_down == 1 && app.right_dragging {
+        let step_d = abs_f32(inp.mouse_dx) + abs_f32(inp.mouse_dy)
+        app.right_drag_dist = app.right_drag_dist + step_d
+        if app.right_drag_dist > 7.0 && !app.camera.cinematic {
+            app.camera.orbit(-inp.mouse_dx * 0.007, inp.mouse_dy * 0.006)
+        }
+    }
+    if inp.right_released == 1 && app.right_dragging {
+        app.right_dragging = false
+        if app.right_drag_dist <= 7.0 {
+            if app.battle.pending_reinforce.is_some() {
+                app.battle.pending_reinforce = .None
+            } else if !app.camera.cinematic && app.hud.in_minimap(inp.mouse_x, inp.mouse_y) {
+                let wp = app.hud.minimap_to_world(inp.mouse_x, inp.mouse_y, app.battle.map.map_half_size)
+                app.battle.issue_move_order(wp)
+            } else if app.battle.pick_enemy_hardpoint_screen(vp, inp.screen_w, inp.screen_h, inp.mouse_x, inp.mouse_y) is .Some((tid, hp_idx)) {
+                app.battle.issue_attack_order(tid, .Some(hp_idx))
+            } else if app.battle.pick_ship_screen(vp, inp.screen_w, inp.screen_h, inp.mouse_x, inp.mouse_y) is .Some(sidx) {
+                if app.battle.ships[sidx].faction == app.battle.enemy_faction {
+                    app.battle.issue_attack_order(app.battle.ships[sidx].id, .None)
+                } else if app.camera.screen_to_plane_y0(inp.mouse_x, inp.mouse_y, inp.screen_w, inp.screen_h) is .Some(wp) {
+                    app.battle.issue_move_order(wp)
+                }
+            } else if app.camera.screen_to_plane_y0(inp.mouse_x, inp.mouse_y, inp.screen_w, inp.screen_h) is .Some(wp) {
+                app.battle.issue_move_order(wp)
+            }
+        }
+    }
+}
+
+/// Fills Metal 3D instances, laser beams, and explosion particles from `BattleState`.
+priv fn pack_battle_scene(
+    b: BattleState,
+    time: f32,
+    mut instances: Vec<MeshInstance>,
+    mut beams: Vec<BeamInstance>,
+    mut particles: Vec<ParticleInstance>,
+) {
+    instances.clear()
+    beams.clear()
+    particles.clear()
+
+    // 1. Backdrop planet + moon
+    instances.push(MeshInstance {
+        px: b.map.planet_pos.x, py: b.map.planet_pos.y, pz: b.map.planet_pos.z
+        scale: b.map.planet_radius
+        yaw: time * 0.015, pitch: 0.25, roll: 0.0
+        mesh_id: MESH_PLANET
+        tint_r: b.map.planet_r, tint_g: b.map.planet_g, tint_b: b.map.planet_b
+        glow: 0.0, flags: INST_FLAG_PLANET
+    })
+    instances.push(MeshInstance {
+        px: b.map.moon_pos.x, py: b.map.moon_pos.y, pz: b.map.moon_pos.z
+        scale: b.map.moon_radius
+        yaw: -time * 0.03, pitch: 0.1, roll: 0.0
+        mesh_id: MESH_PLANET
+        tint_r: 0.62, tint_g: 0.65, tint_b: 0.70
+        glow: 0.0, flags: INST_FLAG_PLANET
+    })
+
+    // 2. Decorative drifting asteroids
+    for ast in b.asteroids {
+        instances.push(MeshInstance {
+            px: ast.pos.x, py: ast.pos.y, pz: ast.pos.z
+            scale: ast.scale
+            yaw: ast.yaw, pitch: ast.yaw * 0.5, roll: 0.0
+            mesh_id: MESH_ROCK
+            tint_r: 0.9, tint_g: 0.85, tint_b: 0.80
+            glow: 0.0, flags: 0
+        })
+    }
+
+    // 3. Ships, stations, mining facilities, hyperspace streaks & Fresnel deflector shields!
+    for s in b.ships {
+        if !s.alive { continue }
+        let flags: u32 = if s.selected { INST_FLAG_SELECTED } else { 0 }
+        let (tr, tg, tb): (f32, f32, f32) = if s.kind == .MiningAsteroid {
+            match s.faction {
+                .Empire => (0.72, 0.86, 1.0)
+                .Rebels => (1.0, 0.72, 0.65)
+                .Neutral => (1.0, 0.96, 0.86)
+            }
+        } else {
+            (1.0, 1.0, 1.0)
+        }
+        instances.push(MeshInstance {
+            px: s.pos.x, py: s.pos.y, pz: s.pos.z
+            scale: ship_spec(s.kind).mesh_scale
+            yaw: s.yaw, pitch: s.pitch, roll: s.roll
+            mesh_id: s.kind.mesh_id()
+            tint_r: tr, tint_g: tg, tint_b: tb
+            glow: 0.0, flags
+        })
+
+        // Hyperspace exit light streak while warping in!
+        if s.hyperspace_timer > 0.0 {
+            let tail = s.pos.sub(forward_xz(s.yaw).scale(90.0 * (s.hyperspace_timer / 0.75)))
+            beams.push(BeamInstance {
+                ax: tail.x, ay: tail.y, az: tail.z, width: s.radius * 0.45
+                bx: s.pos.x, by: s.pos.y, bz: s.pos.z
+                r: 0.50, g: 0.88, b: 1.0, alpha: 0.92
+            })
+        }
+
+        // Translucent glowing blue deflector shield bubble on capital ships & stations (brightens on hit!)
+        if s.shield > 1.0 && (s.kind.is_capital() || s.kind.is_station()) {
+            if s.shield_hit_flash > 0.02 || s.selected {
+                instances.push(MeshInstance {
+                    px: s.pos.x, py: s.pos.y, pz: s.pos.z
+                    scale: s.radius * 1.18
+                    yaw: s.yaw, pitch: 0.0, roll: 0.0
+                    mesh_id: MESH_SHIELD
+                    tint_r: 0.30, tint_g: 0.82, tint_b: 1.0
+                    glow: std.f32.max(s.shield_hit_flash, if s.selected { 0.16 } else { 0.0 })
+                    flags: INST_FLAG_SHIELD
+                })
+            }
+        }
+    }
+
+    // 4. Glowing Laser / Turbolaser / Ion / Torpedo bolts
+    for p in b.projectiles {
+        let tail = p.pos.sub(p.dir.scale(p.length))
+        let (r, g, bl): (f32, f32, f32) = match p.weapon {
+            .EmpireLaser | .EmpireTurbolaser => (0.18, 1.0, 0.32)
+            .RebelLaser | .RebelTurbolaser => (1.0, 0.18, 0.14)
+            .IonBolt => (0.28, 0.72, 1.0)
+            .ProtonTorpedo => (1.0, 0.68, 0.18)
+        }
+        beams.push(BeamInstance {
+            ax: tail.x, ay: tail.y, az: tail.z, width: p.width
+            bx: p.pos.x, by: p.pos.y, bz: p.pos.z
+            r, g, b: bl, alpha: 1.0
+        })
+    }
+
+    // 5. Explosion & spark particles
+    for pt in b.particles {
+        let life_t = clamp_f32(1.0 - pt.age / std.f32.max(0.01, pt.life), 0.0, 1.0)
+        particles.push(ParticleInstance {
+            px: pt.pos.x, py: pt.pos.y, pz: pt.pos.z
+            size: pt.size * (0.6 + (1.0 - life_t) * 0.9)
+            r: pt.r, g: pt.g, b: pt.b
+            alpha: life_t * life_t
+        })
+    }
+}
+
+priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
+    let title = std.bytes.of_str("Star Wars: Empire at War — Blood Edition")
+    if MacEngine.init(title, 1360, 860) == 0 {
+        return 1
+    }
+    defer MacEngine.shutdown()
+
+    let mesh_lib = build_mesh_library()
+    MacEngine.upload_meshes(mesh_lib.vertices, mesh_lib.ranges)
+
+    let app = AppState.new()
+    // Optional start mode override for quick testing/capture
+    if std.sys.Env.var("EAW_START_MODE") is .Some(m) {
+        if m == "battle" {
+            app.start_skirmish()
+            // Advance a few ticks so battle has active laser fire right away if capturing
+            for _ in 0..90 {
+                app.battle.step(0.033)
+                app.ai.step(mut app.battle, 0.033)
+            }
+            app.camera.target = Vec3.zero()
+            app.camera.distance = 220.0
+        } else if m == "galactic" {
+            app.start_galactic()
+        }
+    }
+
+    let inp = InputState {}
+    while MacEngine.poll(mut inp) == 1 {
+        let dt = inp.dt
+        app.time = app.time + dt
+
+        match app.mode {
+            .MainMenu => {
+                // Live 3D showcase battle running behind the Star Wars title menu!
+                app.battle.step(dt)
+                app.ai.step(mut app.battle, dt)
+                app.battle.sound_events.clear()
+                if app.battle.winner.is_some() {
+                    app.battle = make_showcase_battle(app.chosen_map, app.seed_counter + 3)
+                }
+                let focus = app.battle.action_focus_point()
+                app.camera.step_cinematic(dt, focus)
+                let vp = app.camera.view_proj(inp.screen_w, inp.screen_h)
+                build_main_menu_hud(mut app.hud, inp.screen_w, inp.screen_h, app.chosen_faction, app.chosen_map, inp.mouse_x, inp.mouse_y)
+                if inp.left_pressed == 1 {
+                    let act = app.hud.hit_button(inp.mouse_x, inp.mouse_y)
+                    app.handle_ui_action(act)
+                }
+                pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
+                let eye = app.camera.eye()
+                let u = FrameUniforms {
+                    view_proj: vp
+                    eye_x: eye.x, eye_y: eye.y, eye_z: eye.z
+                    time: app.time
+                    nebula_r: app.battle.map.nebula_r
+                    nebula_g: app.battle.map.nebula_g
+                    nebula_b: app.battle.map.nebula_b
+                    screen_w: inp.screen_w
+                    screen_h: inp.screen_h
+                }
+                MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
+            }
+
+            .SpaceBattle => {
+                let vp = app.camera.view_proj(inp.screen_w, inp.screen_h)
+                app.handle_battle_input(inp, vp)
+
+                app.battle.step(dt)
+                app.ai.step(mut app.battle, dt)
+                if app.battle.camera_shake_impulse > 0.0 {
+                    app.camera.shake = std.f32.min(1.0, app.camera.shake + app.battle.camera_shake_impulse)
+                }
+                if !app.battle.sound_events.is_empty() {
+                    app.audio.trigger_all(app.battle.sound_events)
+                    app.battle.sound_events.clear()
+                }
+
+                let focus = app.battle.action_focus_point()
+                app.camera.step_cinematic(dt, focus)
+                let vp2 = app.camera.view_proj(inp.screen_w, inp.screen_h)
+
+                build_battle_hud(
+                    mut app.hud,
+                    app.battle,
+                    app.camera,
+                    vp2,
+                    inp.screen_w, inp.screen_h,
+                    inp.mouse_x, inp.mouse_y,
+                    app.drag_active, app.drag_x0, app.drag_y0,
+                    app.audio.muted,
+                )
+                pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
+
+                let eye = app.camera.eye()
+                let shake_x = if app.camera.shake > 0.01 { sin_f32(app.time * 52.0) * app.camera.shake * 2.4 } else { 0.0 }
+                let shake_y = if app.camera.shake > 0.01 { cos_f32(app.time * 47.0) * app.camera.shake * 2.4 } else { 0.0 }
+                let u = FrameUniforms {
+                    view_proj: vp2
+                    eye_x: eye.x + shake_x, eye_y: eye.y + shake_y, eye_z: eye.z
+                    time: app.time
+                    nebula_r: app.battle.map.nebula_r
+                    nebula_g: app.battle.map.nebula_g
+                    nebula_b: app.battle.map.nebula_b
+                    screen_w: inp.screen_w
+                    screen_h: inp.screen_h
+                    shake: app.camera.shake
+                }
+                MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
+            }
+
+            .GalacticMap => {
+                if inp.key_space_pressed == 1 {
+                    app.galactic.paused = !app.galactic.paused
+                    app.audio.trigger(.UiClick)
+                }
+                app.galactic.step(dt)
+                if app.galactic.pending_battle_planet is .Some(pidx) {
+                    app.launch_galactic_battle(pidx)
+                    continue
+                }
+                build_galactic_hud(mut app.hud, app.galactic, inp.screen_w, inp.screen_h, inp.mouse_x, inp.mouse_y)
+                if inp.left_pressed == 1 {
+                    let act = app.hud.hit_button(inp.mouse_x, inp.mouse_y)
+                    app.handle_ui_action(act)
+                }
+                app.instances.clear()
+                app.beams.clear()
+                app.particles.clear()
+                let u = FrameUniforms {
+                    view_proj: Mat4.identity()
+                    eye_x: 0.0, eye_y: 0.0, eye_z: 10.0
+                    time: app.time
+                    nebula_r: 0.05, nebula_g: 0.08, nebula_b: 0.15
+                    screen_w: inp.screen_w
+                    screen_h: inp.screen_h
+                    mode_2d: 1
+                }
+                MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
+            }
+        }
+
+        // Synthesize and stream PCM audio chunk matching frame delta
+        let want_samples = clamp_f32(dt * AUDIO_SAMPLE_RATE, 256.0, 1024.0).to_u64()
+        let slice = app.audio_chunk.slice_mut(0, want_samples)
+        app.audio.mix(mut slice)
+        MacEngine.push_audio(app.audio_chunk.view_of()[0..want_samples])
+    }
     0
+}
+
+pub fn main() -> u8 {
+    provide { MacEngine, std.sys.SystemEnv } {
+        run_game()
+    }
 }
