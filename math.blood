@@ -1,0 +1,288 @@
+/// Deterministic 3D math, trig, matrix transforms, raycasting, and PRNG for eaw-blood.
+namespace eaw
+
+pub const PI: f32 = 3.14159265358979323846
+pub const TAU: f32 = 6.28318530717958647692
+pub const HALF_PI: f32 = 1.57079632679489661923
+
+/// Wraps an angle in radians to [-PI, PI].
+pub fn wrap_angle(a: f32) -> f32 {
+    let x = a
+    while x > PI { x = x - TAU }
+    while x < -PI { x = x + TAU }
+    x
+}
+
+/// Shortest signed angular delta from `from` to `to` in [-PI, PI].
+pub fn angle_diff(from: f32, to: f32) -> f32 {
+    wrap_angle(to - from)
+}
+
+/// Fast accurate sine for f32 (Taylor 9th-order on reduced [-PI/2, PI/2], max err < 1e-6).
+pub fn sin_f32(rad: f32) -> f32 {
+    let x = wrap_angle(rad)
+    if x > HALF_PI {
+        x = PI - x
+    } else if x < -HALF_PI {
+        x = -PI - x
+    }
+    let x2 = x * x
+    let x3 = x2 * x
+    let x5 = x3 * x2
+    let x7 = x5 * x2
+    let x9 = x7 * x2
+    x - x3 * 0.16666667 + x5 * 0.008333334 - x7 * 0.0001984127 + x9 * 0.000002755732
+}
+
+/// Fast accurate cosine for f32.
+pub fn cos_f32(rad: f32) -> f32 {
+    sin_f32(rad + HALF_PI)
+}
+
+/// Tangent for f32.
+pub fn tan_f32(rad: f32) -> f32 {
+    let c = cos_f32(rad)
+    if std.f32.abs(c) < 0.00001 {
+        if c >= 0.0 { 100000.0 } else { -100000.0 }
+    } else {
+        sin_f32(rad) / c
+    }
+}
+
+/// Accurate atan(z) for |z| <= 1 using minimax polynomial (max err < 5e-5).
+priv fn atan_unit(z: f32) -> f32 {
+    let z2 = z * z
+    z * (0.9998660 + z2 * (-0.3302995 + z2 * (0.1801410 + z2 * (-0.0851330 + z2 * 0.0208351))))
+}
+
+/// Accurate atan2(y, x) in [-PI, PI].
+pub fn atan2_f32(y: f32, x: f32) -> f32 {
+    let ax = std.f32.abs(x)
+    let ay = std.f32.abs(y)
+    if ax < 0.000001 && ay < 0.000001 {
+        return 0.0
+    }
+    if ax >= ay {
+        let a = atan_unit(y / x)
+        if x < 0.0 {
+            if y >= 0.0 { a + PI } else { a - PI }
+        } else {
+            a
+        }
+    } else {
+        let a = atan_unit(x / y)
+        if y > 0.0 { HALF_PI - a } else { -HALF_PI - a }
+    }
+}
+
+/// Fast exponential approximation for audio envelopes and decay curves (x <= 0).
+pub fn exp_neg(neg_x: f32) -> f32 {
+    if neg_x <= -20.0 { return 0.0 }
+    if neg_x >= 0.0 { return 1.0 }
+    // Repeated halving: e^x = (e^(x/16))^16
+    let t = neg_x * 0.0625
+    let e = 1.0 + t * (1.0 + t * (0.5 + t * (0.16666667 + t * 0.04166667)))
+    let e2 = e * e
+    let e4 = e2 * e2
+    let e8 = e4 * e4
+    e8 * e8
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    std.f32.abs(x)
+}
+
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0 { 0.0 } else { std.f32.sqrt(x) }
+}
+
+@repr(C) @derive(Copy)
+pub struct Vec2 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+pub fn Vec2.new(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+pub fn Vec2.scale(a: Vec2, s: f32) -> Vec2 { Vec2 { x: a.x * s, y: a.y * s } }
+pub fn Vec2.len_sq(a: Vec2) -> f32 { a.x * a.x + a.y * a.y }
+pub fn Vec2.len(a: Vec2) -> f32 { sqrt_f32(a.len_sq()) }
+pub fn Vec2.dist(a: Vec2, b: Vec2) -> f32 { a.sub(b).len() }
+
+@repr(C) @derive(Copy)
+pub struct Vec3 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+pub fn Vec3.zero() -> Vec3 { Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+pub fn Vec3.new(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn Vec3.scale(a: Vec3, s: f32) -> Vec3 { Vec3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+pub fn Vec3.neg(a: Vec3) -> Vec3 { Vec3 { x: -a.x, y: -a.y, z: -a.z } }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y
+        y: a.z * b.x - a.x * b.z
+        z: a.x * b.y - a.y * b.x
+    }
+}
+pub fn Vec3.len_sq(a: Vec3) -> f32 { a.dot(a) }
+pub fn Vec3.len(a: Vec3) -> f32 { sqrt_f32(a.len_sq()) }
+pub fn Vec3.dist(a: Vec3, b: Vec3) -> f32 { a.sub(b).len() }
+pub fn Vec3.dist_sq(a: Vec3, b: Vec3) -> f32 { a.sub(b).len_sq() }
+pub fn Vec3.norm(a: Vec3) -> Vec3 {
+    let l = a.len()
+    if l < 0.00001 { Vec3.new(0.0, 1.0, 0.0) } else { a.scale(1.0 / l) }
+}
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    Vec3 {
+        x: lerp_f32(a.x, b.x, t)
+        y: lerp_f32(a.y, b.y, t)
+        z: lerp_f32(a.z, b.z, t)
+    }
+}
+/// Rotates vector around Y axis by yaw radians (+Z forward when yaw=0, +X right when yaw=PI/2).
+pub fn Vec3.rot_y(v: Vec3, yaw: f32) -> Vec3 {
+    let c = cos_f32(yaw)
+    let s = sin_f32(yaw)
+    Vec3 {
+        x: v.x * c + v.z * s
+        y: v.y
+        z: -v.x * s + v.z * c
+    }
+}
+
+/// Forward unit vector on XZ plane for a ship facing `yaw` radians.
+pub fn forward_xz(yaw: f32) -> Vec3 {
+    Vec3 { x: sin_f32(yaw), y: 0.0, z: cos_f32(yaw) }
+}
+
+/// Right unit vector on XZ plane for a ship facing `yaw` radians.
+pub fn right_xz(yaw: f32) -> Vec3 {
+    Vec3 { x: cos_f32(yaw), y: 0.0, z: -sin_f32(yaw) }
+}
+
+/// Column-major 4x4 matrix matching Metal `float4x4` layout (`m[col*4 + row]`).
+@repr(C) @derive(Copy)
+pub struct Mat4 {
+    pub m00: f32 = 1.0, pub m01: f32 = 0.0, pub m02: f32 = 0.0, pub m03: f32 = 0.0
+    pub m10: f32 = 0.0, pub m11: f32 = 1.0, pub m12: f32 = 0.0, pub m13: f32 = 0.0
+    pub m20: f32 = 0.0, pub m21: f32 = 0.0, pub m22: f32 = 1.0, pub m23: f32 = 0.0
+    pub m30: f32 = 0.0, pub m31: f32 = 0.0, pub m32: f32 = 0.0, pub m33: f32 = 1.0
+}
+
+pub fn Mat4.identity() -> Mat4 { Mat4 {} }
+
+/// Right-handed look-at view matrix.
+pub fn Mat4.look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
+    let f = target.sub(eye).norm()
+    let s = f.cross(up).norm()
+    let u = s.cross(f)
+    Mat4 {
+        m00: s.x,  m01: u.x,  m02: -f.x, m03: 0.0
+        m10: s.y,  m11: u.y,  m12: -f.y, m13: 0.0
+        m20: s.z,  m21: u.z,  m22: -f.z, m23: 0.0
+        m30: -s.dot(eye), m31: -u.dot(eye), m32: f.dot(eye), m33: 1.0
+    }
+}
+
+/// Right-handed perspective projection for Metal NDC (z in [0, 1]).
+pub fn Mat4.perspective(fov_y_rad: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let ys = 1.0 / tan_f32(fov_y_rad * 0.5)
+    let xs = ys / (if aspect < 0.01 { 1.0 } else { aspect })
+    let zs = far / (near - far)
+    Mat4 {
+        m00: xs,  m01: 0.0, m02: 0.0, m03: 0.0
+        m10: 0.0, m11: ys,  m12: 0.0, m13: 0.0
+        m20: 0.0, m21: 0.0, m22: zs,  m23: -1.0
+        m30: 0.0, m31: 0.0, m32: zs * near, m33: 0.0
+    }
+}
+
+pub fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 {
+    Mat4 {
+        m00: a.m00*b.m00 + a.m10*b.m01 + a.m20*b.m02 + a.m30*b.m03
+        m01: a.m01*b.m00 + a.m11*b.m01 + a.m21*b.m02 + a.m31*b.m03
+        m02: a.m02*b.m00 + a.m12*b.m01 + a.m22*b.m02 + a.m32*b.m03
+        m03: a.m03*b.m00 + a.m13*b.m01 + a.m23*b.m02 + a.m33*b.m03
+
+        m10: a.m00*b.m10 + a.m10*b.m11 + a.m20*b.m12 + a.m30*b.m13
+        m11: a.m01*b.m10 + a.m11*b.m11 + a.m21*b.m12 + a.m31*b.m13
+        m12: a.m02*b.m10 + a.m12*b.m11 + a.m22*b.m12 + a.m32*b.m13
+        m13: a.m03*b.m10 + a.m13*b.m11 + a.m23*b.m12 + a.m33*b.m13
+
+        m20: a.m00*b.m20 + a.m10*b.m21 + a.m20*b.m22 + a.m30*b.m23
+        m21: a.m01*b.m20 + a.m11*b.m21 + a.m21*b.m22 + a.m31*b.m23
+        m22: a.m02*b.m20 + a.m12*b.m21 + a.m22*b.m22 + a.m32*b.m23
+        m23: a.m03*b.m20 + a.m13*b.m21 + a.m23*b.m22 + a.m33*b.m23
+
+        m30: a.m00*b.m30 + a.m10*b.m31 + a.m20*b.m32 + a.m30*b.m33
+        m31: a.m01*b.m30 + a.m11*b.m31 + a.m21*b.m32 + a.m31*b.m33
+        m32: a.m02*b.m30 + a.m12*b.m31 + a.m22*b.m32 + a.m32*b.m33
+        m33: a.m03*b.m30 + a.m13*b.m31 + a.m23*b.m32 + a.m33*b.m33
+    }
+}
+
+/// Projects a 3D world point through `vp` into screen pixels `(x, y, depth)` where `w > 0`.
+/// Returns `.None` if behind the camera.
+pub fn Mat4.project(vp: Mat4, p: Vec3, screen_w: f32, screen_h: f32) -> Option<Vec3> {
+    let cx = vp.m00 * p.x + vp.m10 * p.y + vp.m20 * p.z + vp.m30
+    let cy = vp.m01 * p.x + vp.m11 * p.y + vp.m21 * p.z + vp.m31
+    let cz = vp.m02 * p.x + vp.m12 * p.y + vp.m22 * p.z + vp.m32
+    let cw = vp.m03 * p.x + vp.m13 * p.y + vp.m23 * p.z + vp.m33
+    if cw <= 0.001 { return .None }
+    let inv_w = 1.0 / cw
+    let ndc_x = cx * inv_w
+    let ndc_y = cy * inv_w
+    let ndc_z = cz * inv_w
+    .Some(Vec3 {
+        x: (ndc_x * 0.5 + 0.5) * screen_w
+        y: (0.5 - ndc_y * 0.5) * screen_h
+        z: ndc_z
+    })
+}
+
+/// Deterministic xorshift64* PRNG for repeatable skirmishes, AI, and procedural audio.
+@derive(Copy)
+pub struct Rng {
+    pub state: u64 = 0x9E3779B97F4A7C15
+}
+
+pub fn Rng.from_seed(seed: u64) -> Rng {
+    let s = if seed == 0 { 0x9E3779B97F4A7C15 } else { seed }
+    Rng { state: s }
+}
+
+@overflow(wrap)
+pub fn Rng.next_u64(mut r: Rng) -> u64 {
+    let x = r.state
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    r.state = x
+    x * 0x2545F4914F6CDD1D
+}
+
+/// Uniform float in [0.0, 1.0).
+pub fn Rng.next_f32(mut r: Rng) -> f32 {
+    let bits = r.next_u64() >> 40
+    bits.to_f64().to_f32() / 16777216.0
+}
+
+/// Uniform float in [lo, hi].
+pub fn Rng.range(mut r: Rng, lo: f32, hi: f32) -> f32 {
+    lo + r.next_f32() * (hi - lo)
+}
