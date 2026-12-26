@@ -1,0 +1,12 @@
+namespace eaw
+
+test "mesh library builds all 16 meshes with valid triangles" {
+    let lib = build_mesh_library()
+    assert lib.ranges.len() == MESH_COUNT
+    assert lib.vertices.len() > 2000
+    for i in 0..MESH_COUNT {
+        let r = lib.ranges[i]
+        assert r.vertex_count >= 12
+        assert r.vertex_count % 3 == 0
+    }
+}
