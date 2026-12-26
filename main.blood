@@ -402,6 +402,29 @@ priv fn pack_battle_scene(
             })
         }
 
+        // Tactical order line for selected player ships (green move line, red attack focus line)
+        if s.selected && s.faction == b.player_faction {
+            if s.move_target is .Some(mt) {
+                beams.push(BeamInstance {
+                    ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.45
+                    bx: mt.x, by: 0.5, bz: mt.z
+                    r: 0.25, g: 0.95, b: 0.52, alpha: 0.55
+                })
+            } else if s.attack_target_id is .Some(tid) {
+                if b.find_ship_idx(tid) is .Some(ti) {
+                    let tp = match s.target_hardpoint_idx {
+                        .Some(hi) => b.ships[ti].hardpoint_world_pos(hi)
+                        .None => b.ships[ti].pos
+                    }
+                    beams.push(BeamInstance {
+                        ax: s.pos.x, ay: s.pos.y + 0.5, az: s.pos.z, width: 0.50
+                        bx: tp.x, by: tp.y, bz: tp.z
+                        r: 1.0, g: 0.28, b: 0.24, alpha: 0.62
+                    })
+                }
+            }
+        }
+
         // Translucent glowing blue deflector shield bubble on capital ships & stations (brightens on hit!)
         if s.shield > 1.0 && (s.kind.is_capital() || s.kind.is_station()) {
             if s.shield_hit_flash > 0.02 || s.selected {
@@ -575,13 +598,38 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env } {
                 app.instances.clear()
                 app.beams.clear()
                 app.particles.clear()
+                // Render real spinning 3D planets aligned cleanly behind each Galactic Conquest star map node!
+                let sw = inp.screen_w
+                let sh = inp.screen_h
+                let map_h = sh - 178.0
+                let gcam = Camera { target: Vec3.zero(), yaw: 0.0, pitch: 0.0, distance: 100.0, fov_y: 0.90, near: 1.0, far: 500.0 }
+                let gvp = gcam.view_proj(sw, sh)
+                let half_h = 100.0 * tan_f32(gcam.fov_y * 0.5)
+                let half_w = half_h * (if sh > 1.0 { sw / sh } else { 1.6 })
+                for pi in 0..app.galactic.planets.len() {
+                    let pl = app.galactic.planets[pi]
+                    let sx = pl.x * sw
+                    let sy = 52.0 + pl.y * (map_h - 60.0)
+                    let wx = ((sx / sw) * 2.0 - 1.0) * half_w
+                    let wy = (1.0 - (sy / sh) * 2.0) * half_h
+                    let pr = if pi == app.galactic.selected_planet { 3.2 } else { 2.45 }
+                    app.instances.push(MeshInstance {
+                        px: wx, py: wy, pz: 0.0
+                        scale: pr
+                        yaw: app.time * 0.35 + pi.to_f64().to_f32() * 0.9
+                        pitch: 0.22, roll: 0.0
+                        mesh_id: MESH_PLANET
+                        tint_r: pl.r, tint_g: pl.g, tint_b: pl.b
+                        glow: 0.0, flags: INST_FLAG_PLANET
+                    })
+                }
                 let u = FrameUniforms {
-                    view_proj: Mat4.identity()
-                    eye_x: 0.0, eye_y: 0.0, eye_z: 10.0
+                    view_proj: gvp
+                    eye_x: 0.0, eye_y: 0.0, eye_z: 100.0
                     time: app.time
-                    nebula_r: 0.05, nebula_g: 0.08, nebula_b: 0.15
-                    screen_w: inp.screen_w
-                    screen_h: inp.screen_h
+                    nebula_r: 0.05, nebula_g: 0.08, nebula_b: 0.16
+                    screen_w: sw
+                    screen_h: sh
                     mode_2d: 1
                 }
                 MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
