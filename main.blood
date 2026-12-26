@@ -586,10 +586,11 @@ priv fn pack_battle_scene(
                     let frac = (ti + 1).to_f64().to_f32() / denom
                     beams.push(BeamInstance {
                         ax: p0.x, ay: p0.y, az: p0.z
-                        width: base_w * (0.22 + 0.78 * frac)
+                        width: base_w * (0.20 + 0.80 * frac)
                         bx: p1.x, by: p1.y, bz: p1.z
+                        pad0: 6.0
                         r: er, g: eg, b: eb
-                        alpha: (if s.kind.is_fighter() { 0.62 } else { 0.42 }) * frac * frac
+                        alpha: (if s.kind.is_fighter() { 0.68 } else { 0.44 }) * frac * frac
                     })
                 }
             } else {

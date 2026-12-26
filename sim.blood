@@ -252,6 +252,13 @@ pub fn BattleState.spawn_ship(
     b.ships.push(move ship)
     if hyperspace {
         b.sound_events.push(.Hyperspace)
+        // Electric-cyan hyperspace exit shockwave ring + arrival flash!
+        b.particles.push(Particle {
+            pos, vel: Vec3.zero()
+            r: 0.36, g: 0.88, b: 1.0
+            size: -(sp.radius * 1.15)
+            age: 0.0, life: 0.55
+        })
         for i in 0..10 {
             let spread = Vec3.new(b.rng.range(-4.0, 4.0), b.rng.range(-3.0, 3.0), b.rng.range(-4.0, 4.0))
             b.particles.push(Particle {
@@ -1134,6 +1141,31 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             b.ships[i].shield = std.f32.min(b.ships[i].max_shield, b.ships[i].shield + sp.shield_regen * regen_mult * step_dt)
         }
 
+        // Live battle-damage fire plumes & trailing dark smoke on damaged capital ships / stations (<65% hull)!
+        if (b.ships[i].kind.is_capital() || b.ships[i].kind.is_base_station()) && b.ships[i].hull < b.ships[i].max_hull * 0.65 {
+            let dmg_ratio = clamp_f32(1.0 - b.ships[i].hull / std.f32.max(1.0, b.ships[i].max_hull), 0.0, 1.0)
+            if b.rng.range(0.0, 1.0) < step_dt * (3.2 + dmg_ratio * 7.5) {
+                let rad = b.ships[i].radius * 0.55
+                let off = Vec3.new(b.rng.range(-rad, rad), b.rng.range(-2.0, rad * 0.35), b.rng.range(-rad, rad))
+                let fpos = b.ships[i].pos.add(off)
+                b.particles.push(Particle {
+                    pos: fpos
+                    vel: b.ships[i].vel.scale(0.35).add(Vec3.new(b.rng.range(-2.0, 2.0), b.rng.range(1.5, 5.5), b.rng.range(-2.0, 2.0)))
+                    r: 1.0, g: 0.42, b: 0.08
+                    size: b.rng.range(1.8, 3.8)
+                    age: 0.0, life: b.rng.range(0.32, 0.65)
+                })
+                b.particles.push(Particle {
+                    pos: fpos
+                    vel: b.ships[i].vel.scale(0.25).add(Vec3.new(b.rng.range(-2.5, 2.5), b.rng.range(2.5, 6.5), b.rng.range(-2.5, 2.5)))
+                    r: 0.14, g: 0.11, b: 0.10
+                    size: b.rng.range(3.6, 6.8)
+                    age: 0.0, life: b.rng.range(0.95, 1.75)
+                    soft_smoke: true
+                })
+            }
+        }
+
         if b.ships[i].hyperspace_timer > 0.0 {
             b.ships[i].hyperspace_timer = std.f32.max(0.0, b.ships[i].hyperspace_timer - step_dt)
             let t = 1.0 - (b.ships[i].hyperspace_timer / 0.75)
@@ -1409,18 +1441,37 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             if !b.ships[j].alive || b.ships[j].faction == np.faction || b.ships[j].faction == .Neutral { continue }
             let r = b.ships[j].radius + 1.8
             if np.pos.dist_sq(b.ships[j].pos) <= r * r {
+                let had_shield = b.ships[j].shield > 1.0 && !np.bypass_shield
                 apply_damage(mut b, j, np.damage, np.weapon, np.target_hp_idx)
                 let (pr, pg, pb) = weapon_flash_rgb(np.weapon)
-                // Crisp 4-point Star Wars impact flash + tiny razor-sharp spark flecks (no big blurry blobs!)
+                // Crisp 4-point Star Wars impact flash + directional hull/shield sparks + vented smoke on hull hits!
                 b.particles.push(Particle {
                     pos: np.pos, vel: Vec3.zero()
-                    r: pr, g: pg, b: pb, size: 2.8, age: 0.0, life: -0.095
+                    r: pr, g: pg, b: pb, size: if had_shield { 3.2 } else { 3.8 }, age: 0.0, life: -0.10
                 })
-                for _ in 0..4 {
+                let spark_cnt: u64 = if had_shield { 5 } else { 8 }
+                for _ in 0..spark_cnt {
                     b.particles.push(Particle {
                         pos: np.pos
-                        vel: Vec3.new(b.rng.range(-24.0, 24.0), b.rng.range(-16.0, 16.0), b.rng.range(-24.0, 24.0))
-                        r: pr, g: pg, b: pb, size: 0.72, age: 0.0, life: 0.20
+                        vel: Vec3.new(b.rng.range(-32.0, 32.0), b.rng.range(-22.0, 22.0), b.rng.range(-32.0, 32.0))
+                        r: if had_shield { 0.45 } else { 1.0 }
+                        g: if had_shield { 0.88 } else { b.rng.range(0.68, 0.94) }
+                        b: if had_shield { 1.0 } else { b.rng.range(0.24, 0.56) }
+                        size: if had_shield { 0.65 } else { 0.82 }, age: 0.0, life: 0.28
+                    })
+                }
+                if !had_shield {
+                    // Molten fiery impact puff + dark scorch smoke on direct hull armor hits!
+                    b.particles.push(Particle {
+                        pos: np.pos
+                        vel: Vec3.new(b.rng.range(-5.0, 5.0), b.rng.range(1.0, 5.0), b.rng.range(-5.0, 5.0))
+                        r: 1.0, g: 0.44, b: 0.10, size: 2.8, age: 0.0, life: 0.34
+                    })
+                    b.particles.push(Particle {
+                        pos: np.pos
+                        vel: Vec3.new(b.rng.range(-4.0, 4.0), b.rng.range(1.5, 6.0), b.rng.range(-4.0, 4.0))
+                        r: 0.16, g: 0.12, b: 0.10, size: 4.5, age: 0.0, life: 0.95
+                        soft_smoke: true
                     })
                 }
                 hit = true
