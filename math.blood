@@ -75,6 +75,18 @@ pub fn atan2_f32(y: f32, x: f32) -> f32 {
     }
 }
 
+/// Fast floor for f32.
+pub fn floor_f32(x: f32) -> f32 {
+    let i = x.to_i64()
+    let fi = i.to_f64().to_f32()
+    if fi > x { fi - 1.0 } else { fi }
+}
+
+/// Fractional part in [0, 1).
+pub fn fract_f32(x: f32) -> f32 {
+    x - floor_f32(x)
+}
+
 /// Fast exponential approximation for audio envelopes and decay curves (x <= 0).
 pub fn exp_neg(neg_x: f32) -> f32 {
     if neg_x <= -20.0 { return 0.0 }

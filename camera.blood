@@ -43,6 +43,24 @@ pub fn Camera.default_battle() -> Camera {
     }
 }
 
+pub fn Camera.default_galactic() -> Camera {
+    let t = Vec3.new(0.0, -4.0, 10.0)
+    Camera {
+        target: t, target_goal: t
+        yaw: -0.14, yaw_goal: -0.14
+        pitch: 0.66, pitch_goal: 0.66
+        distance: 188.0, dist_goal: 188.0
+        fov_y: 0.76, near: 1.0, far: 2600.0
+        cinematic: false
+        cinematic_angle: -0.14
+        cinematic_cut_timer: 0.0
+        cinematic_shot: 0
+        manual_pitch: true
+        follow_ship_id: .None
+        shake: 0.0
+    }
+}
+
 /// Immediately snaps both current and goal states (for scene initialization / captures).
 pub fn Camera.snap(mut c: Camera, target: Vec3, yaw: f32, pitch: f32, distance: f32) {
     c.target = target
