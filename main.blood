@@ -32,13 +32,22 @@ pub struct AppState {
     pub audio_chunk: Vec<f32>
 }
 
+priv fn map_biome_id(id: MapId) -> u32 {
+    match id {
+        .Endor => 0
+        .Yavin => 1
+        .Coruscant => 2
+        .Tatooine => 3
+    }
+}
+
 priv fn make_showcase_battle(map_id: MapId, seed: u64) -> BattleState {
     let b = BattleState.new_skirmish(map_id, .Empire, seed)
-    // Dramatic close-range flagship broadside framed cleanly to the right of the Main Menu sidebar!
-    let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-2.0, 4.0, -14.0), HALF_PI + 0.25, false, false)
-    let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(74.0, -4.0, 18.0), -HALF_PI - 0.18, false, false)
-    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(24.0, 12.0, 14.0), HALF_PI + 0.1, false, false)
-    b.spawn_squadron(.XWing, .Rebels, Vec3.new(50.0, 10.0, -14.0), -HALF_PI, false, false)
+    // Dramatic close-range flagship broadside framed cleanly over the sunlit horizon of Endor/Coruscant!
+    let _ = b.spawn_ship(.StarDestroyer, .Empire, Vec3.new(-10.0, 5.0, -10.0), HALF_PI + 0.30, false, false)
+    let _ = b.spawn_ship(.MonCalamari, .Rebels, Vec3.new(68.0, -3.0, 14.0), -HALF_PI - 0.22, false, false)
+    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(18.0, 13.0, 16.0), HALF_PI + 0.14, false, false)
+    b.spawn_squadron(.XWing, .Rebels, Vec3.new(44.0, 11.0, -14.0), -HALF_PI, false, false)
     b
 }
 
@@ -340,34 +349,34 @@ priv fn pack_battle_scene(
     beams.clear()
     particles.clear()
 
-    // 1. Backdrop planet + translucent icy ring (for Yavin/Endor) + moon
+    // 1. Gigantic low-orbit cinematic planet horizon + Yavin planetary ring + cratered moon
     instances.push(MeshInstance {
         px: b.map.planet_pos.x, py: b.map.planet_pos.y, pz: b.map.planet_pos.z
         scale: b.map.planet_radius
-        yaw: time * 0.015, pitch: 0.25, roll: 0.0
+        yaw: time * 0.008 + 1.2, pitch: 0.20, roll: 0.0
         mesh_id: MESH_PLANET
         tint_r: b.map.planet_r, tint_g: b.map.planet_g, tint_b: b.map.planet_b
         glow: 0.0, flags: INST_FLAG_PLANET
+        pad0: map_biome_id(b.map.id)
     })
-    if b.map.id is .Endor | .Yavin {
+    if b.map.id == .Yavin {
         instances.push(MeshInstance {
             px: b.map.planet_pos.x, py: b.map.planet_pos.y, pz: b.map.planet_pos.z
             scale: b.map.planet_radius
-            yaw: 0.35, pitch: 0.42, roll: 0.18
+            yaw: 0.35, pitch: 0.36, roll: 0.14
             mesh_id: MESH_RING
-            tint_r: if b.map.id == .Yavin { 0.92 } else { 0.74 }
-            tint_g: if b.map.id == .Yavin { 0.76 } else { 0.86 }
-            tint_b: if b.map.id == .Yavin { 0.58 } else { 0.82 }
+            tint_r: 0.88, tint_g: 0.74, tint_b: 0.58
             glow: 0.0, flags: INST_FLAG_RING
         })
     }
     instances.push(MeshInstance {
         px: b.map.moon_pos.x, py: b.map.moon_pos.y, pz: b.map.moon_pos.z
         scale: b.map.moon_radius
-        yaw: -time * 0.03, pitch: 0.1, roll: 0.0
+        yaw: -time * 0.015, pitch: 0.12, roll: 0.0
         mesh_id: MESH_PLANET
-        tint_r: 0.62, tint_g: 0.65, tint_b: 0.70
+        tint_r: 0.75, tint_g: 0.76, tint_b: 0.78
         glow: 0.0, flags: INST_FLAG_PLANET
+        pad0: 4
     })
 
     // 2. Decorative drifting craggy asteroids
@@ -382,12 +391,11 @@ priv fn pack_battle_scene(
         })
     }
 
-    // 3. Ships, stations, mining facilities, engine plasma trails, hyperspace streaks & Fresnel deflector shields!
+    // 3. Ships, stations, mining facilities, engine plasma trails, hyperspace streaks & impact shields!
     for s in b.ships {
         if !s.alive { continue }
         let flags: u32 = (if s.selected { INST_FLAG_SELECTED } else { 0 })
             | (if s.kind.is_capital() || (s.kind is .ImperialStation | .RebelStation) { INST_FLAG_CAPITAL } else { 0 })
-            | (if s.kind == .MiningAsteroid { INST_FLAG_ROCK } else { 0 })
         let (tr, tg, tb): (f32, f32, f32) = if s.kind == .MiningAsteroid {
             match s.faction {
                 .Empire => (0.72, 0.86, 1.0)
@@ -462,19 +470,17 @@ priv fn pack_battle_scene(
             }
         }
 
-        // Translucent glowing blue deflector shield bubble on capital ships & stations (brightens on hit!)
-        if s.shield > 1.0 && (s.kind.is_capital() || s.kind.is_station()) {
-            if s.shield_hit_flash > 0.02 || s.selected {
-                instances.push(MeshInstance {
-                    px: s.pos.x, py: s.pos.y, pz: s.pos.z
-                    scale: s.radius * 1.18
-                    yaw: s.yaw, pitch: 0.0, roll: 0.0
-                    mesh_id: MESH_SHIELD
-                    tint_r: 0.30, tint_g: 0.82, tint_b: 1.0
-                    glow: std.f32.max(s.shield_hit_flash, if s.selected { 0.16 } else { 0.0 })
-                    flags: INST_FLAG_SHIELD
-                })
-            }
+        // Translucent glowing blue deflector shield bubble flares ONLY when actively impacted (keeps ships razor-sharp!)
+        if s.shield > 1.0 && (s.kind.is_capital() || s.kind.is_station()) && s.shield_hit_flash > 0.05 {
+            instances.push(MeshInstance {
+                px: s.pos.x, py: s.pos.y, pz: s.pos.z
+                scale: s.radius * 1.15
+                yaw: s.yaw, pitch: 0.0, roll: 0.0
+                mesh_id: MESH_SHIELD
+                tint_r: 0.25, tint_g: 0.80, tint_b: 1.0
+                glow: s.shield_hit_flash
+                flags: INST_FLAG_SHIELD
+            })
         }
     }
 
@@ -678,18 +684,25 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 for pi in 0..app.galactic.planets.len() {
                     let pl = app.galactic.planets[pi]
                     let sx = pl.x * sw
-                    let sy = 52.0 + pl.y * (map_h - 60.0)
+                    let sy = 56.0 + pl.y * (map_h - 62.0)
                     let wx = ((sx / sw) * 2.0 - 1.0) * half_w
                     let wy = (1.0 - (sy / sh) * 2.0) * half_h
-                    let pr = if pi == app.galactic.selected_planet { 3.2 } else { 2.45 }
+                    let pr = if pi == app.galactic.selected_planet { 3.5 } else { 2.65 }
+                    let gbiome = map_biome_id(pl.map_id)
+                    let (tr, tg, tb): (f32, f32, f32) = match pi {
+                        7 => (0.85, 0.94, 1.0)  // Hoth ice tint
+                        9 => (0.62, 0.86, 1.0)  // Mon Cala ocean tint
+                        _ => (0.96, 0.96, 0.96)
+                    }
                     app.instances.push(MeshInstance {
                         px: wx, py: wy, pz: 0.0
                         scale: pr
-                        yaw: app.time * 0.35 + pi.to_f64().to_f32() * 0.9
+                        yaw: app.time * 0.28 + pi.to_f64().to_f32() * 0.9
                         pitch: 0.22, roll: 0.0
                         mesh_id: MESH_PLANET
-                        tint_r: pl.r, tint_g: pl.g, tint_b: pl.b
+                        tint_r: tr, tint_g: tg, tint_b: tb
                         glow: 0.0, flags: INST_FLAG_PLANET
+                        pad0: gbiome
                     })
                 }
                 let u = FrameUniforms {
