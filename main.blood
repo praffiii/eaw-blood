@@ -406,25 +406,25 @@ priv fn pack_battle_scene(
             glow: 0.0, flags
         })
 
-        // Glowing engine plasma contrail behind moving ships
+        // Sleek glowing engine plasma contrail behind moving ships
         if !s.kind.is_station() && s.hyperspace_timer <= 0.0 {
             let spd = s.vel.len()
             if spd > 1.5 {
                 let fwd = forward_xz(s.yaw)
-                let back_off = if s.kind.is_capital() { s.radius * 0.92 } else { s.radius * 0.78 }
-                let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.42 } else { 0.75 }), 3.0, 22.0)
+                let back_off = if s.kind.is_capital() { s.radius * 0.96 } else { s.radius * 0.72 }
+                let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.24 } else { 0.55 }), 2.2, 14.0)
                 let start_p = s.pos.sub(fwd.scale(back_off))
                 let end_p = start_p.sub(fwd.scale(trail_len))
                 let (er, eg, eb): (f32, f32, f32) = match s.kind {
-                    .XWing => (1.0, 0.36, 0.52)
-                    .YWing | .NebulonFrigate | .CorellianCorvette => (1.0, 0.62, 0.24)
-                    _ => (0.34, 0.86, 1.0)
+                    .XWing => (1.0, 0.28, 0.42)
+                    .YWing | .NebulonFrigate | .CorellianCorvette => (1.0, 0.56, 0.18)
+                    _ => (0.24, 0.78, 1.0)
                 }
                 beams.push(BeamInstance {
                     ax: end_p.x, ay: end_p.y, az: end_p.z
-                    width: if s.kind.is_capital() { 2.4 } else if s.kind.is_fighter() { 0.48 } else { 1.15 }
+                    width: if s.kind.is_capital() { 1.45 } else if s.kind.is_fighter() { 0.24 } else { 0.68 }
                     bx: start_p.x, by: start_p.y, bz: start_p.z
-                    r: er, g: eg, b: eb, alpha: 0.68
+                    r: er, g: eg, b: eb, alpha: 0.44
                 })
             }
         }
