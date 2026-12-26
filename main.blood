@@ -1,0 +1,6 @@
+/// Entry point for eaw-blood.
+namespace eaw
+
+pub fn main() -> u8 {
+    0
+}

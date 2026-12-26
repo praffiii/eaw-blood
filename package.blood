@@ -1,0 +1,7 @@
+/// `eaw-blood`: Star Wars: Empire at War-inspired standalone 3D space RTS for macOS, written in Blood + Metal.
+Package {
+    name: "eaw"
+    version: "0.1.0"
+    entry: "eaw.main"
+    toolchain: "0.0.23"
+}
