@@ -148,8 +148,8 @@ pub fn build_main_menu_hud(
     mx: f32, my: f32,
 ) {
     h.clear()
-    let panel_w: f32 = 540.0
-    let panel_h: f32 = 430.0
+    let panel_w: f32 = 640.0
+    let panel_h: f32 = 436.0
     let px = (sw - panel_w) * 0.5
     let py = (sh - panel_h) * 0.5
 
@@ -175,7 +175,7 @@ pub fn build_main_menu_hud(
     h.button(px + 28.0, py + 258.0, panel_w - 56.0, 48.0, "LAUNCH 3D SPACE SKIRMISH", .StartSkirmish, true, false, mx, my)
     h.button(px + 28.0, py + 318.0, panel_w - 56.0, 48.0, "LAUNCH GALACTIC CONQUEST", .StartGalactic, false, false, mx, my)
 
-    h.text(sw * 0.5, py + 388.0, 11.0, 1, 0.65, 0.74, 0.84, 0.9, "L-DRAG SELECT  |  R-CLICK MOVE/ATTACK  |  WASD PAN  |  Q/E ORBIT  |  SPACE PAUSE  |  C CINEMATIC")
+    h.text(sw * 0.5, py + 392.0, 11.0, 1, 0.68, 0.78, 0.88, 0.92, "L-DRAG SELECT | R-CLICK MOVE/ATTACK | WASD PAN | Q/E ORBIT | SPACE PAUSE | C CINEMA")
 }
 
 /// Builds the full tactical Space Skirmish HUD + world-projected health/shield bars & hardpoint pips.
@@ -462,8 +462,9 @@ pub fn build_galactic_hud(
             .Rebels => (1.0, 0.36, 0.24)
             .Neutral => (0.95, 0.80, 0.28)
         }
-        let sz: f32 = if sel { 42.0 } else { 34.0 }
-        h.panel(px - sz * 0.5, py - sz * 0.5, sz, sz, p.r * 0.65, p.g * 0.65, p.b * 0.65, 0.95, if sel { 1.0 } else { br }, if sel { 0.92 } else { bg }, if sel { 0.30 } else { bb }, 1.0)
+        let sz: f32 = if sel { 52.0 } else { 42.0 }
+        // Hollow tactical reticle around each spinning 3D planet!
+        h.panel(px - sz * 0.5, py - sz * 0.5, sz, sz, 0.0, 0.0, 0.0, 0.0, if sel { 1.0 } else { br }, if sel { 0.92 } else { bg }, if sel { 0.30 } else { bb }, if sel { 0.95 } else { 0.65 })
         h.text(px, py + sz * 0.5 + 4.0, 11.0, 1, 0.92, 0.96, 1.0, 1.0, p.name)
         let e_n = p.emp_fleet.len()
         let r_n = p.reb_fleet.len()
@@ -499,15 +500,15 @@ pub fn build_galactic_hud(
         for idx in 0..5 {
             let kind = roster[idx]
             let spec = ship_spec(kind)
-            let bx = 28.0 + idx.to_f64().to_f32() * 124.0
+            let bx = 28.0 + idx.to_f64().to_f32() * 150.0
             let locked = cur.station_level < spec.tech_req
             let disabled = locked || creds < spec.cost
-            let lbl = if locked { "${kind.short_name()} LV${spec.tech_req}" } else { "BUILD ${kind.short_name()} ${spec.cost}" }
-            h.button(bx, py0 + 88.0, 118.0, 50.0, lbl, .GalacticBuildShip(kind), false, disabled, mx, my)
+            let lbl = if locked { "${kind.short_name()} LV${spec.tech_req}" } else { "${kind.short_name()} (${spec.cost})" }
+            h.button(bx, py0 + 88.0, 142.0, 50.0, lbl, .GalacticBuildShip(kind), false, disabled, mx, my)
         }
         let up_cost = tech_upgrade_cost(cur.station_level)
         let up_dis = cur.station_level >= 3 || creds < up_cost
-        h.button(28.0 + 5.0 * 124.0, py0 + 88.0, 150.0, 50.0, if cur.station_level >= 3 { "STATION MAX" } else { "UPGRADE LV${cur.station_level + 1} ($up_cost)" }, .GalacticUpgradeStation, false, up_dis, mx, my)
+        h.button(28.0 + 5.0 * 150.0, py0 + 88.0, 176.0, 50.0, if cur.station_level >= 3 { "STATION MAX" } else { "UPGRADE LV${cur.station_level + 1} ($up_cost)" }, .GalacticUpgradeStation, false, up_dis, mx, my)
     } else {
         h.text(28.0, py0 + 96.0, 13.0, 0, 0.92, 0.68, 0.35, 1.0, "SELECT ONE OF YOUR WORLDS WITH A FLEET, THEN CLICK [INVADE] ON A CONNECTED HOSTILE PLANET.")
     }
