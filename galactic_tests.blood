@@ -1,0 +1,31 @@
+namespace eaw
+
+test "galactic conquest fleet movement triggers space battle on enemy world" {
+    let g = GalacticState.new(.Empire, 77)
+    assert g.planets.len() == 10
+    assert g.are_connected(0, 7) // Coruscant -> Hoth
+    assert g.launch_fleet(.Empire, 0, 7)
+    assert g.planets[0].emp_fleet.is_empty()
+    assert g.transits.len() == 1
+
+    // Step until fleet arrives at Rebel-held Hoth
+    for _ in 0..100 {
+        g.step(0.04)
+    }
+    assert g.pending_battle_planet == .Some(7)
+    assert !g.planets[7].emp_fleet.is_empty()
+    assert !g.planets[7].reb_fleet.is_empty()
+
+    // Apply Empire victory -> Hoth flips to Empire!
+    g.apply_battle_result(7, .Empire, [.StarDestroyer], [])
+    assert g.planets[7].owner == .Empire
+    assert g.pending_battle_planet.is_none()
+}
+
+test "galactic conquest ship construction and credits" {
+    let g = GalacticState.new(.Rebels, 12)
+    let before = g.planets[8].reb_fleet.len()
+    assert g.build_ship(8, .Rebels, .XWing)
+    assert g.planets[8].reb_fleet.len() == before + 1
+    assert g.credits_of(.Rebels) < 2200
+}

@@ -1,0 +1,307 @@
+/// Galactic Conquest strategic star map mode connecting planets, fleets, and live 3D Space Battles.
+namespace eaw
+
+pub struct Planet {
+    pub id: u64
+    pub name: str
+    pub map_id: MapId
+    pub x: f32 // normalized galaxy coordinates [0.08 .. 0.92]
+    pub y: f32 // normalized galaxy coordinates [0.15 .. 0.80]
+    pub owner: Faction
+    pub income: u32
+    pub station_level: u32
+    pub emp_fleet: Vec<ShipKind>
+    pub reb_fleet: Vec<ShipKind>
+    pub r: f32
+    pub g: f32
+    pub b: f32
+}
+
+@derive(Copy)
+pub struct HyperspaceLane {
+    pub a: u64
+    pub b: u64
+}
+
+@derive(Copy)
+pub struct FleetTransit {
+    pub faction: Faction
+    pub from_idx: u64
+    pub to_idx: u64
+    pub progress: f32
+    pub ship_count: u32
+}
+
+pub struct ActiveTransit {
+    pub info: FleetTransit
+    pub ships: Vec<ShipKind>
+}
+
+pub struct GalacticState {
+    pub player_faction: Faction
+    pub enemy_faction: Faction
+    pub planets: Vec<Planet>
+    pub lanes: Vec<HyperspaceLane>
+    pub transits: Vec<ActiveTransit>
+    pub selected_planet: u64 = 0
+    pub credits_empire: f32 = 2200.0
+    pub credits_rebels: f32 = 2200.0
+    pub day: u32 = 1
+    pub day_accum: f32 = 0.0
+    pub paused: bool = false
+    pub ai_timer: f32 = 6.0
+    pub rng: Rng
+    pub pending_battle_planet: Option<u64> = .None
+    pub campaign_winner: Option<Faction> = .None
+}
+
+pub fn GalacticState.new(player_faction: Faction, seed: u64) -> GalacticState {
+    let planets = Vec.with_capacity<Planet>(10)
+    // 0: Coruscant (Imperial Core)
+    let p0_emp: Vec<ShipKind> = [.StarDestroyer, .VictoryCruiser, .TartanCruiser, .TieFighter]
+    planets.push(Planet { id: 0, name: "CORUSCANT", map_id: .Coruscant, x: 0.34, y: 0.44, owner: .Empire, income: 420, station_level: 3, emp_fleet: move p0_emp, reb_fleet: [], r: 0.52, g: 0.58, b: 0.72 })
+    // 1: Kuat (Imperial Drive Yards)
+    let p1_emp: Vec<ShipKind> = [.VictoryCruiser, .TartanCruiser, .TieBomber]
+    planets.push(Planet { id: 1, name: "KUAT", map_id: .Coruscant, x: 0.48, y: 0.34, owner: .Empire, income: 360, station_level: 3, emp_fleet: move p1_emp, reb_fleet: [], r: 0.62, g: 0.66, b: 0.74 })
+    // 2: Corellia (Contested Core)
+    let p2_emp: Vec<ShipKind> = [.TartanCruiser, .TieFighter]
+    planets.push(Planet { id: 2, name: "CORELLIA", map_id: .Coruscant, x: 0.45, y: 0.58, owner: .Empire, income: 300, station_level: 2, emp_fleet: move p2_emp, reb_fleet: [], r: 0.36, g: 0.56, b: 0.78 })
+    // 3: Endor (Outer Rim Forest Moon)
+    let p3_emp: Vec<ShipKind> = [.VictoryCruiser, .TieFighter, .TieBomber]
+    planets.push(Planet { id: 3, name: "ENDOR", map_id: .Endor, x: 0.20, y: 0.68, owner: .Empire, income: 240, station_level: 2, emp_fleet: move p3_emp, reb_fleet: [], r: 0.25, g: 0.62, b: 0.34 })
+    // 4: Naboo (Mid Rim Neutral)
+    planets.push(Planet { id: 4, name: "NABOO", map_id: .Endor, x: 0.58, y: 0.66, owner: .Neutral, income: 260, station_level: 1, emp_fleet: [], reb_fleet: [], r: 0.34, g: 0.70, b: 0.56 })
+    // 5: Tatooine (Outer Rim Neutral)
+    planets.push(Planet { id: 5, name: "TATOOINE", map_id: .Tatooine, x: 0.72, y: 0.72, owner: .Neutral, income: 200, station_level: 1, emp_fleet: [], reb_fleet: [], r: 0.88, g: 0.68, b: 0.36 })
+    // 6: Sullust (Rebel Rim Foundry)
+    let p6_reb: Vec<ShipKind> = [.CorellianCorvette, .XWing, .YWing]
+    planets.push(Planet { id: 6, name: "SULLUST", map_id: .Yavin, x: 0.34, y: 0.74, owner: .Rebels, income: 290, station_level: 2, emp_fleet: [], reb_fleet: move p6_reb, r: 0.72, g: 0.34, b: 0.26 })
+    // 7: Hoth (Rebel Ice Base)
+    let p7_reb: Vec<ShipKind> = [.NebulonFrigate, .XWing]
+    planets.push(Planet { id: 7, name: "HOTH", map_id: .Tatooine, x: 0.19, y: 0.36, owner: .Rebels, income: 210, station_level: 2, emp_fleet: [], reb_fleet: move p7_reb, r: 0.78, g: 0.88, b: 0.96 })
+    // 8: Yavin IV (Rebel Command)
+    let p8_reb: Vec<ShipKind> = [.MonCalamari, .NebulonFrigate, .CorellianCorvette, .XWing]
+    planets.push(Planet { id: 8, name: "YAVIN IV", map_id: .Yavin, x: 0.66, y: 0.26, owner: .Rebels, income: 340, station_level: 3, emp_fleet: [], reb_fleet: move p8_reb, r: 0.82, g: 0.36, b: 0.18 })
+    // 9: Mon Cala (Rebel Shipyards)
+    let p9_reb: Vec<ShipKind> = [.MonCalamari, .YWing, .XWing]
+    planets.push(Planet { id: 9, name: "MON CALA", map_id: .Endor, x: 0.82, y: 0.44, owner: .Rebels, income: 400, station_level: 3, emp_fleet: [], reb_fleet: move p9_reb, r: 0.22, g: 0.64, b: 0.86 })
+
+    let lanes: Vec<HyperspaceLane> = [
+        HyperspaceLane { a: 0, b: 1 }
+        HyperspaceLane { a: 0, b: 2 }
+        HyperspaceLane { a: 0, b: 7 }
+        HyperspaceLane { a: 1, b: 2 }
+        HyperspaceLane { a: 1, b: 8 }
+        HyperspaceLane { a: 2, b: 4 }
+        HyperspaceLane { a: 2, b: 6 }
+        HyperspaceLane { a: 3, b: 6 }
+        HyperspaceLane { a: 3, b: 7 }
+        HyperspaceLane { a: 4, b: 5 }
+        HyperspaceLane { a: 4, b: 9 }
+        HyperspaceLane { a: 5, b: 9 }
+        HyperspaceLane { a: 8, b: 9 }
+        HyperspaceLane { a: 5, b: 6 }
+    ]
+
+    let start_sel: u64 = if player_faction == .Empire { 0 } else { 8 }
+    GalacticState {
+        player_faction
+        enemy_faction: player_faction.enemy()
+        planets: move planets
+        lanes: move lanes
+        transits: []
+        selected_planet: start_sel
+        rng: Rng.from_seed(seed)
+    }
+}
+
+pub fn GalacticState.are_connected(g: GalacticState, a: u64, b: u64) -> bool {
+    for l in g.lanes {
+        if (l.a == a && l.b == b) || (l.a == b && l.b == a) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn GalacticState.credits_of(g: GalacticState, f: Faction) -> u32 {
+    match f {
+        .Empire => g.credits_empire.to_u64().to_u32()
+        .Rebels => g.credits_rebels.to_u64().to_u32()
+        .Neutral => 0
+    }
+}
+
+pub fn GalacticState.spend(mut g: GalacticState, f: Faction, amount: u32) -> bool {
+    let cost = amount.to_f64().to_f32()
+    match f {
+        .Empire => {
+            if g.credits_empire < cost { return false }
+            g.credits_empire = g.credits_empire - cost
+            true
+        }
+        .Rebels => {
+            if g.credits_rebels < cost { return false }
+            g.credits_rebels = g.credits_rebels - cost
+            true
+        }
+        .Neutral => false
+    }
+}
+
+/// Builds a ship in orbit above a controlled planet.
+pub fn GalacticState.build_ship(mut g: GalacticState, planet_idx: u64, faction: Faction, kind: ShipKind) -> bool {
+    if planet_idx >= g.planets.len() { return false }
+    if g.planets[planet_idx].owner != faction || kind.faction() != faction { return false }
+    let sp = ship_spec(kind)
+    if g.planets[planet_idx].station_level < sp.tech_req { return false }
+    if !g.spend(faction, sp.cost) { return false }
+    match faction {
+        .Empire => g.planets[planet_idx].emp_fleet.push(kind)
+        .Rebels => g.planets[planet_idx].reb_fleet.push(kind)
+        .Neutral => return false
+    }
+    true
+}
+
+/// Upgrades a controlled planet's orbital station level (1 -> 3).
+pub fn GalacticState.upgrade_planet_station(mut g: GalacticState, planet_idx: u64, faction: Faction) -> bool {
+    if planet_idx >= g.planets.len() { return false }
+    if g.planets[planet_idx].owner != faction { return false }
+    let cur = g.planets[planet_idx].station_level
+    if cur >= 3 { return false }
+    let cost = tech_upgrade_cost(cur)
+    if !g.spend(faction, cost) { return false }
+    g.planets[planet_idx].station_level = cur + 1
+    true
+}
+
+/// Launches a faction's entire stationed fleet at `from_idx` along a hyperspace lane to `to_idx`.
+pub fn GalacticState.launch_fleet(mut g: GalacticState, faction: Faction, from_idx: u64, to_idx: u64) -> bool {
+    if from_idx >= g.planets.len() || to_idx >= g.planets.len() || from_idx == to_idx { return false }
+    if !g.are_connected(from_idx, to_idx) { return false }
+    let moving = Vec.new<ShipKind>()
+    match faction {
+        .Empire => {
+            if g.planets[from_idx].emp_fleet.is_empty() { return false }
+            for k in g.planets[from_idx].emp_fleet { moving.push(k) }
+            g.planets[from_idx].emp_fleet.clear()
+        }
+        .Rebels => {
+            if g.planets[from_idx].reb_fleet.is_empty() { return false }
+            for k in g.planets[from_idx].reb_fleet { moving.push(k) }
+            g.planets[from_idx].reb_fleet.clear()
+        }
+        .Neutral => return false
+    }
+    let count = moving.len().to_u32()
+    g.transits.push(ActiveTransit {
+        info: FleetTransit { faction, from_idx, to_idx, progress: 0.0, ship_count: count }
+        ships: move moving
+    })
+    true
+}
+
+/// Resolves a completed 3D Space Battle back onto the Galactic Conquest map!
+pub fn GalacticState.apply_battle_result(mut g: GalacticState, planet_idx: u64, winner: Faction, surviving_emp: [ShipKind], surviving_reb: [ShipKind]) {
+    if planet_idx >= g.planets.len() { return }
+    g.planets[planet_idx].emp_fleet.clear()
+    g.planets[planet_idx].reb_fleet.clear()
+    for k in surviving_emp { g.planets[planet_idx].emp_fleet.push(k) }
+    for k in surviving_reb { g.planets[planet_idx].reb_fleet.push(k) }
+    if winner != .Neutral {
+        if g.planets[planet_idx].owner != winner {
+            g.planets[planet_idx].owner = winner
+            g.planets[planet_idx].station_level = 1
+        }
+    }
+    g.pending_battle_planet = .None
+
+    // Check total galactic victory
+    let emp_worlds: u32 = 0
+    let reb_worlds: u32 = 0
+    for p in g.planets {
+        if p.owner == .Empire { emp_worlds = emp_worlds + 1 }
+        else if p.owner == .Rebels { reb_worlds = reb_worlds + 1 }
+    }
+    if emp_worlds == 0 {
+        g.campaign_winner = .Some(.Rebels)
+    } else if reb_worlds == 0 {
+        g.campaign_winner = .Some(.Empire)
+    }
+}
+
+/// Advances Galactic Conquest day clock, credit income, fleet transits, and strategic enemy AI.
+pub fn GalacticState.step(mut g: GalacticState, dt: f32) {
+    if g.paused || g.pending_battle_planet.is_some() || g.campaign_winner.is_some() { return }
+    let step_dt = clamp_f32(dt, 0.001, 0.05)
+
+    // Galactic day ticks (1 day = 2.5s) -> collect planetary taxes
+    g.day_accum = g.day_accum + step_dt
+    if g.day_accum >= 2.5 {
+        g.day_accum = g.day_accum - 2.5
+        g.day = g.day + 1
+        for p in g.planets {
+            if p.owner == .Empire { g.credits_empire = g.credits_empire + p.income.to_f64().to_f32() }
+            else if p.owner == .Rebels { g.credits_rebels = g.credits_rebels + p.income.to_f64().to_f32() }
+        }
+    }
+
+    // Advance fleets in hyperspace transit
+    let still_moving = Vec.new<ActiveTransit>()
+    for tr in move std.mem.take(mut g.transits) {
+        let cur = move tr
+        cur.info.progress = cur.info.progress + step_dt * 0.42
+        if cur.info.progress >= 1.0 {
+            let dest = cur.info.to_idx
+            let fac = cur.info.faction
+            for k in cur.ships {
+                if fac == .Empire { g.planets[dest].emp_fleet.push(k) }
+                else if fac == .Rebels { g.planets[dest].reb_fleet.push(k) }
+            }
+            // Check if arriving at neutral or hostile world!
+            if g.planets[dest].owner == .Neutral {
+                g.planets[dest].owner = fac
+            } else if g.planets[dest].owner != fac {
+                // Trigger live 3D Space Battle!
+                g.pending_battle_planet = .Some(dest)
+            }
+        } else {
+            still_moving.push(move cur)
+        }
+    }
+    g.transits = move still_moving
+
+    // Strategic Enemy AI (builds ships and occasionally invades neighboring planets)
+    g.ai_timer = g.ai_timer - step_dt
+    if g.ai_timer <= 0.0 {
+        g.ai_timer = 7.5
+        let ai_f = g.enemy_faction
+        let roster = faction_roster(ai_f)
+        // Build a ship at a random controlled world
+        for p_idx in 0..g.planets.len() {
+            if g.planets[p_idx].owner != ai_f { continue }
+            let tech = g.planets[p_idx].station_level
+            let pick = if tech >= 3 && g.credits_of(ai_f) >= 1600 { roster[4] }
+                else if tech >= 2 && g.credits_of(ai_f) >= 900 { roster[3] }
+                else if g.credits_of(ai_f) >= 420 { roster[1] }
+                else { roster[0] }
+            if g.build_ship(p_idx, ai_f, pick) {
+                break
+            }
+        }
+        // If AI has >= 4 ships on a border planet, launch an invasion!
+        for p_idx in 0..g.planets.len() {
+            if g.planets[p_idx].owner != ai_f { continue }
+            let fleet_sz = if ai_f == .Empire { g.planets[p_idx].emp_fleet.len() } else { g.planets[p_idx].reb_fleet.len() }
+            if fleet_sz < 4 { continue }
+            for target_idx in 0..g.planets.len() {
+                if g.planets[target_idx].owner != ai_f && g.are_connected(p_idx, target_idx) {
+                    if g.launch_fleet(ai_f, p_idx, target_idx) {
+                        return
+                    }
+                }
+            }
+        }
+    }
+}
