@@ -682,25 +682,16 @@ pub fn build_battle_hud(
     }
 }
 
-/// Deep Dual-Era Galactic Conquest Holotable with Save/Load, Split Fleets, Hero Building,
-/// Planet Bonuses, 1x/2x Speed, and Command vs Auto-Resolve Invasion Modal!
+/// Living 3D Galactic Conquest Holotable with 3D-Projected Planets, Save/Load, Split Fleets,
+/// Hero Building, Planet Bonuses, 1x/2x Speed, and Command vs Auto-Resolve Invasion Modal!
 pub fn build_galactic_hud(
     mut h: HudFrame,
     g: GalacticState,
+    gvp: Mat4,
     sw: f32, sh: f32,
     mx: f32, my: f32,
 ) {
     h.clear()
-    let map_h = sh - 196.0
-
-    let gcx = sw * 0.46
-    let gcy = 56.0 + (map_h - 62.0) * 0.47
-    h.holo_ring(gcx, gcy, 250.0, 0.98, 0.84, 0.48, 0.14)
-    h.holo_ring(gcx, gcy, 510.0, 0.48, 0.78, 1.0, 0.11)
-    h.holo_ring(gcx, gcy, 800.0, 0.44, 0.72, 1.0, 0.08)
-    h.text(gcx - 102.0, gcy - 104.0, 9.5, 1, 0.98, 0.86, 0.56, 0.46, "CORE WORLDS")
-    h.text(gcx, gcy - 266.0, 9.5, 1, 0.62, 0.84, 1.0, 0.38, "MID RIM")
-    h.text(sw - 34.0, 74.0, 9.5, 2, 0.58, 0.78, 0.96, 0.40, "OUTER RIM TERRITORIES")
 
     h.panel(16.0, 12.0, sw - 32.0, 44.0, 0.018, 0.026, 0.044, 0.86, 1.0, 1.0, 1.0, 0.14)
     h.rect(16.0, 12.0, 3.0, 44.0, 0.96, 0.78, 0.26, 1.0)
@@ -714,65 +705,46 @@ pub fn build_galactic_hud(
     h.button(sw - 156.0, 18.0, 70.0, 32.0, "LOAD", .LoadCampaign, false, false, mx, my)
     h.button(sw - 80.0, 18.0, 60.0, 32.0, "MENU", .BackToMenu, false, false, mx, my)
 
+    h.text(24.0, 64.0, 10.0, 0, 0.62, 0.74, 0.88, 0.78, "R-DRAG / Q-E ORBIT 3D GALAXY   //   WASD PAN   //   SCROLL ZOOM")
+
     if g.status_timer > 0.0 && !g.status_banner.is_empty() {
         h.panel((sw - 480.0) * 0.5, 62.0, 480.0, 26.0, 0.02, 0.04, 0.07, 0.88, 0.96, 0.80, 0.28, 0.72)
         h.text(sw * 0.5, 68.0, 11.5, 1, 0.98, 0.88, 0.45, 1.0, g.status_banner)
     }
 
-    for l in g.lanes {
-        let pa = g.planets[l.a]
-        let pb = g.planets[l.b]
-        let ax = pa.x * sw
-        let ay = 56.0 + pa.y * (map_h - 62.0)
-        let bx = pb.x * sw
-        let by = 56.0 + pb.y * (map_h - 62.0)
-        let hi = l.a == g.selected_planet || l.b == g.selected_planet
-        if hi { h.glow_line(ax, ay, bx, by, 3.2, 0.98, 0.82, 0.32, 0.90) }
-        else { h.glow_line(ax, ay, bx, by, 2.0, 0.38, 0.70, 0.98, 0.32) }
-    }
-
-    for tr in g.transits {
-        let pa = g.planets[tr.info.from_idx]
-        let pb = g.planets[tr.info.to_idx]
-        let ax = pa.x * sw
-        let ay = 56.0 + pa.y * (map_h - 62.0)
-        let bx = pb.x * sw
-        let by = 56.0 + pb.y * (map_h - 62.0)
-        let tx = lerp_f32(ax, bx, tr.info.progress)
-        let ty = lerp_f32(ay, by, tr.info.progress)
-        let (cr, cg, cb): (f32, f32, f32) = if tr.info.faction == g.side_a { (0.42, 0.84, 1.0) } else { (0.98, 0.36, 0.26) }
-        h.holo_ring(tx, ty, 20.0, cr, cg, cb, 0.95)
-    }
-
     for i in 0..g.planets.len() {
         let p = g.planets[i]
-        let px = p.x * sw
-        let py = 56.0 + p.y * (map_h - 62.0)
-        let sel = i == g.selected_planet
-        let conn = g.are_connected(g.selected_planet, i)
-        let (br, bg, bb): (f32, f32, f32) = if p.owner == g.side_a { (0.42, 0.82, 1.0) } else if p.owner == g.side_b { (0.96, 0.34, 0.26) } else { (0.84, 0.86, 0.90) }
-        let ring_d: f32 = if sel { 86.0 } else { 64.0 }
-        h.holo_ring(px, py, ring_d, if sel { 0.98 } else { br }, if sel { 0.82 } else { bg }, if sel { 0.28 } else { bb }, if sel { 0.95 } else { 0.62 })
-        if sel { h.holo_ring(px, py, ring_d + 14.0, 0.98, 0.82, 0.28, 0.34) }
-        if p.owner != .Neutral {
-            h.faction_emblem(px + ring_d * 0.36, py - ring_d * 0.48, 16.0, p.owner, br, bg, bb, 0.92)
-        }
-        h.text(px, py + ring_d * 0.5 + 4.0, 12.0, 1, 0.95, 0.97, 1.0, 1.0, p.name)
-        let a_n = p.fleet_a.len()
-        let b_n = p.fleet_b.len()
-        if a_n > 0 { h.text(px - 18.0, py - ring_d * 0.5 - 16.0, 11.0, 1, 0.48, 0.86, 1.0, 0.95, "${g.side_a.short_tag()} $a_n") }
-        if b_n > 0 { h.text(px + 18.0, py - ring_d * 0.5 - 16.0, 11.0, 1, 0.98, 0.42, 0.32, 0.95, "${g.side_b.short_tag()} $b_n") }
-        h.buttons.push(UiButton { x: px - 36.0, y: py - 36.0, w: 72.0, h: 72.0, action: .GalacticSelectPlanet(i) })
+        let wp = planet_world_pos(p, i)
+        if gvp.project(wp, sw, sh) is .Some(sc) {
+            if sc.x < -80.0 || sc.x > sw + 80.0 || sc.y < 52.0 || sc.y > sh - 178.0 { continue }
+            let px = sc.x
+            let py = sc.y
+            let sel = i == g.selected_planet
+            let conn = g.are_connected(g.selected_planet, i)
+            let (br, bg, bb): (f32, f32, f32) = if p.owner == g.side_a { (0.42, 0.82, 1.0) } else if p.owner == g.side_b { (0.96, 0.34, 0.26) } else { (0.84, 0.86, 0.90) }
+            let ring_d: f32 = if sel { 78.0 } else { 58.0 }
+            h.holo_ring(px, py, ring_d, if sel { 0.98 } else { br }, if sel { 0.82 } else { bg }, if sel { 0.28 } else { bb }, if sel { 0.95 } else { 0.60 })
+            if sel { h.holo_ring(px, py, ring_d + 14.0, 0.98, 0.82, 0.28, 0.36) }
+            if p.owner != .Neutral {
+                h.faction_emblem(px + ring_d * 0.38, py - ring_d * 0.50, 16.0, p.owner, br, bg, bb, 0.94)
+            }
+            h.text(px, py + ring_d * 0.5 + 4.0, 11.5, 1, 0.95, 0.97, 1.0, 1.0, p.name)
+            let a_n = p.fleet_a.len()
+            let b_n = p.fleet_b.len()
+            if a_n > 0 { h.text(px - 18.0, py - ring_d * 0.5 - 15.0, 10.5, 1, 0.48, 0.86, 1.0, 0.95, "${g.side_a.short_tag()} $a_n") }
+            if b_n > 0 { h.text(px + 18.0, py - ring_d * 0.5 - 15.0, 10.5, 1, 0.98, 0.42, 0.32, 0.95, "${g.side_b.short_tag()} $b_n") }
+            h.buttons.push(UiButton { x: px - 36.0, y: py - 36.0, w: 72.0, h: 72.0, action: .GalacticSelectPlanet(i) })
 
-        let sp = g.planets[g.selected_planet]
-        let fleet_len = if g.player_faction == g.side_a { sp.fleet_a.len() } else { sp.fleet_b.len() }
-        if conn && fleet_len > 0 && g.pending_battle_planet.is_none() {
-            let lbl = if p.owner == g.player_faction { "ALL" } else { "INVADE" }
-            if fleet_len >= 2 {
-                h.button(px - 58.0, py + ring_d * 0.5 + 21.0, 56.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
-                h.button(px + 2.0, py + ring_d * 0.5 + 21.0, 56.0, 22.0, "HALF", .GalacticLaunchHalfTo(i), false, false, mx, my)
-            } else {
-                h.button(px - 34.0, py + ring_d * 0.5 + 21.0, 68.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+            let sp = g.planets[g.selected_planet]
+            let fleet_len = if g.player_faction == g.side_a { sp.fleet_a.len() } else { sp.fleet_b.len() }
+            if conn && fleet_len > 0 && g.pending_battle_planet.is_none() {
+                let lbl = if p.owner == g.player_faction { "ALL" } else { "INVADE" }
+                if fleet_len >= 2 {
+                    h.button(px - 58.0, py + ring_d * 0.5 + 20.0, 56.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+                    h.button(px + 2.0, py + ring_d * 0.5 + 20.0, 56.0, 22.0, "HALF", .GalacticLaunchHalfTo(i), false, false, mx, my)
+                } else {
+                    h.button(px - 34.0, py + ring_d * 0.5 + 20.0, 68.0, 22.0, lbl, .GalacticLaunchTo(i), p.owner != g.player_faction, false, mx, my)
+                }
             }
         }
     }

@@ -17,6 +17,7 @@ pub struct AppState {
     pub ai: SkirmishAi
     pub galactic: GalacticState
     pub camera: Camera
+    pub gcam: Camera
     pub audio: AudioSynth
     pub hud: HudFrame
     pub time: f32 = 0.0
@@ -65,6 +66,7 @@ priv fn AppState.new(save_path: str) -> AppState {
         ai: SkirmishAi.new(.Rebels)
         galactic: GalacticState.new(.Empire, 888)
         camera: cam
+        gcam: Camera.default_galactic()
         audio: AudioSynth.new()
         hud: HudFrame.new()
         save_path: save_path.clone()
@@ -90,6 +92,7 @@ priv fn AppState.start_skirmish(mut app: AppState) {
 priv fn AppState.start_galactic(mut app: AppState) {
     app.seed_counter = app.seed_counter + 1
     app.galactic = GalacticState.new(app.chosen_faction, app.seed_counter)
+    app.gcam = Camera.default_galactic()
     app.mode = .GalacticMap
     app.audio.trigger(.UiClick)
 }
@@ -651,6 +654,46 @@ priv fn pack_battle_scene(
     }
 }
 
+priv fn wrap_coord(v: f32, center: f32, span: f32) -> f32 {
+    let d = v - center
+    let half = span * 0.5
+    let k = floor_f32((d + half) / span)
+    v - k * span
+}
+
+/// Appends 3D drifting volumetric space dust & sector atmosphere motes around the camera (Homeworld 3 parallax!).
+priv fn append_sector_space_dust(mut particles: Vec<ParticleInstance>, eye: Vec3, map_id: MapId, time: f32) {
+    let (dr, dg, db, da): (f32, f32, f32, f32) = match map_id {
+        .Endor => (0.48, 0.78, 0.92, 0.24)
+        .Yavin => (0.96, 0.64, 0.30, 0.28)
+        .Coruscant => (0.76, 0.84, 0.98, 0.24)
+        .Tatooine => (0.96, 0.78, 0.46, 0.25)
+        .Hoth => (0.68, 0.90, 1.00, 0.30)
+        .Mustafar => (1.00, 0.42, 0.14, 0.34)
+    }
+    let span: f32 = 340.0
+    for i in 0..140 {
+        let fi = i.to_f64().to_f32()
+        let h1 = fract_f32(sin_f32(fi * 12.9898 + 1.7) * 43758.5453)
+        let h2 = fract_f32(sin_f32(fi * 78.233 + 3.1) * 24634.6345)
+        let h3 = fract_f32(sin_f32(fi * 39.425 + 5.9) * 19384.2917)
+        let h4 = fract_f32(sin_f32(fi * 91.113 + 7.3) * 31827.1459)
+        let drift_x = time * (1.2 + h4 * 2.4)
+        let drift_y = sin_f32(time * 0.45 + fi) * 3.5
+        let px = wrap_coord((h1 - 0.5) * span + drift_x, eye.x, span)
+        let py = wrap_coord((h2 - 0.5) * 160.0 + drift_y, eye.y * 0.4, 160.0)
+        let pz = wrap_coord((h3 - 0.5) * span + time * 0.65, eye.z, span)
+        let is_cloud = i < 24
+        let sz = if is_cloud { 14.0 + h4 * 22.0 } else { 0.42 + h4 * 0.85 }
+        let alpha = if is_cloud { -(da * 0.14) } else { -(da * (0.55 + h4 * 0.65)) }
+        particles.push(ParticleInstance {
+            px, py, pz, size: sz
+            r: dr, g: dg, b: db
+            alpha
+        })
+    }
+}
+
 priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
     let title = std.bytes.of_str("Star Wars: Empire at War — Blood Edition")
     if MacEngine.init(title, 1360, 860) == 0 {
@@ -714,6 +757,22 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 app.ai.step(mut app.battle, 0.033)
             }
             app.camera.snap(Vec3.new(10.0, 2.0, 2.0), -0.52, 0.44, 150.0)
+        } else if m == "mustafar" {
+            app.chosen_faction = .Republic
+            app.chosen_map = .Mustafar
+            app.start_skirmish()
+            app.battle.fog_enabled = false
+            let ven = app.battle.spawn_ship(.Venator, .Republic, Vec3.new(-38.0, 0.0, -8.0), HALF_PI + 0.16, false, false)
+            let _ = app.battle.spawn_ship(.JediInterceptor, .Republic, Vec3.new(4.0, 12.0, 14.0), HALF_PI + 0.18, false, false)
+            let prov = app.battle.spawn_ship(.Providence, .Separatists, Vec3.new(54.0, 0.0, 10.0), -HALF_PI - 0.15, false, false)
+            app.battle.select_all_combat()
+            app.battle.issue_attack_order(prov, .Some(0))
+            if app.battle.find_ship_idx(ven) is .Some(vi) { app.battle.ships[vi].selected = true }
+            for _ in 0..60 {
+                app.battle.step(0.033)
+                app.ai.step(mut app.battle, 0.033)
+            }
+            app.camera.snap(Vec3.new(8.0, 2.0, 2.0), -0.50, 0.44, 148.0)
         } else if m == "galactic" {
             app.start_galactic()
         } else if m == "galactic_cw" {
@@ -745,6 +804,7 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 }
                 pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
                 let eye = app.camera.eye()
+                append_sector_space_dust(mut app.particles, eye, app.battle.map.id, app.time)
                 let fwd = app.camera.target.sub(eye).norm()
                 let u = FrameUniforms {
                     view_proj: vp
@@ -757,6 +817,7 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                     nebula_b: app.battle.map.nebula_b
                     screen_w: inp.screen_w
                     screen_h: inp.screen_h
+                    pad0: app.battle.map.id.biome_id()
                 }
                 MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
             }
@@ -797,6 +858,7 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 pack_battle_scene(app.battle, app.time, mut app.instances, mut app.beams, mut app.particles)
 
                 let eye = app.camera.eye()
+                append_sector_space_dust(mut app.particles, eye, app.battle.map.id, app.time)
                 let fwd = app.camera.target.sub(eye).norm()
                 let shake_x = if app.camera.shake > 0.01 { sin_f32(app.time * 52.0) * app.camera.shake * 2.4 } else { 0.0 }
                 let shake_y = if app.camera.shake > 0.01 { cos_f32(app.time * 47.0) * app.camera.shake * 2.4 } else { 0.0 }
@@ -812,6 +874,7 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                     screen_w: inp.screen_w
                     screen_h: inp.screen_h
                     shake: app.camera.shake
+                    pad0: app.battle.map.id.biome_id()
                 }
                 MacEngine.render(u, app.instances, app.beams, app.particles, app.hud.rects, app.hud.texts, app.hud.text_bytes)
             }
@@ -819,8 +882,29 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
             .GalacticMap => {
                 if inp.key_space_pressed == 1 { app.handle_ui_action(.GalacticTogglePause) }
                 if inp.key_tab_pressed == 1 { app.handle_ui_action(.GalacticToggleSpeed) }
+
+                // Interactive 3D Galactic Camera controls (Orbit, Tilt, Pan, Zoom through the rotating 3D galaxy!)
+                let pan_r: f32 = (if inp.key_d == 1 { 1.0 } else { 0.0 }) - (if inp.key_a == 1 { 1.0 } else { 0.0 })
+                let pan_f: f32 = (if inp.key_w == 1 { 1.0 } else { 0.0 }) - (if inp.key_s == 1 { 1.0 } else { 0.0 })
+                if abs_f32(pan_r) > 0.001 || abs_f32(pan_f) > 0.001 {
+                    app.gcam.pan(pan_r * dt * 0.95, pan_f * dt * 0.95, 110.0)
+                }
+                let orb_k: f32 = (if inp.key_e == 1 { 1.0 } else { 0.0 }) - (if inp.key_q == 1 { 1.0 } else { 0.0 })
+                if abs_f32(orb_k) > 0.001 { app.gcam.orbit(orb_k * dt * 1.35, 0.0) }
+                if inp.right_down == 1 || inp.middle_down == 1 {
+                    app.gcam.orbit(-inp.mouse_dx * 0.006, inp.mouse_dy * 0.005)
+                }
+                if abs_f32(inp.scroll_y) > 0.001 {
+                    app.gcam.dist_goal = clamp_f32(app.gcam.dist_goal * (1.0 - inp.scroll_y * 0.11), 72.0, 290.0)
+                }
+                let g_tgt = app.gcam.target_goal
+                app.gcam.step_cinematic(dt, g_tgt)
+
                 app.galactic.step(dt)
-                build_galactic_hud(mut app.hud, app.galactic, inp.screen_w, inp.screen_h, inp.mouse_x, inp.mouse_y)
+                let sw = inp.screen_w
+                let sh = inp.screen_h
+                let gvp = app.gcam.view_proj(sw, sh)
+                build_galactic_hud(mut app.hud, app.galactic, gvp, sw, sh, inp.mouse_x, inp.mouse_y)
                 if inp.left_pressed == 1 {
                     let act = app.hud.hit_button(inp.mouse_x, inp.mouse_y)
                     app.handle_ui_action(act)
@@ -829,31 +913,63 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                 app.beams.clear()
                 app.particles.clear()
 
-                let sw = inp.screen_w
-                let sh = inp.screen_h
-                let map_h = sh - 196.0
-                let gcam = Camera { target: Vec3.zero(), target_goal: Vec3.zero(), yaw: 0.0, yaw_goal: 0.0, pitch: 0.0, pitch_goal: 0.0, distance: 100.0, dist_goal: 100.0, fov_y: 0.90, near: 1.0, far: 500.0 }
-                let gvp = gcam.view_proj(sw, sh)
-                let half_h = 100.0 * tan_f32(gcam.fov_y * 0.5)
-                let half_w = half_h * (if sh > 1.0 { sw / sh } else { 1.6 })
+                // 1. 3D Animated Hyperspace Trade Corridors (Sins II phase lanes with pulsing light packets!)
+                for l in app.galactic.lanes {
+                    let wa = planet_world_pos(app.galactic.planets[l.a], l.a)
+                    let wb = planet_world_pos(app.galactic.planets[l.b], l.b)
+                    let hi = l.a == app.galactic.selected_planet || l.b == app.galactic.selected_planet
+                    app.beams.push(BeamInstance {
+                        ax: wa.x, ay: wa.y, az: wa.z
+                        width: if hi { 1.35 } else { 0.72 }
+                        bx: wb.x, by: wb.y, bz: wb.z
+                        pad0: 5.0
+                        r: if hi { 1.0 } else { 0.30 }
+                        g: if hi { 0.80 } else { 0.66 }
+                        b: if hi { 0.24 } else { 1.0 }
+                        alpha: if hi { 0.92 } else { 0.42 }
+                    })
+                }
+
+                // 2. 3D Planets at Real Galactic Elevations + Orbital Plane Rings + Elevation Stalks + 3D Orbiting Flagships!
                 for pi in 0..app.galactic.planets.len() {
                     let pl = app.galactic.planets[pi]
-                    let sx = pl.x * sw
-                    let sy = 56.0 + pl.y * (map_h - 62.0)
-                    let wx = ((sx / sw) * 2.0 - 1.0) * half_w
-                    let wy = (1.0 - (sy / sh) * 2.0) * half_h
-                    let pr = if pi == app.galactic.selected_planet { 3.9 } else { 2.95 }
+                    let wp = planet_world_pos(pl, pi)
+                    let sel = pi == app.galactic.selected_planet
+                    let pr: f32 = if sel { 5.2 } else { 4.1 }
                     app.instances.push(MeshInstance {
-                        px: wx, py: wy, pz: 0.0
+                        px: wp.x, py: wp.y, pz: wp.z
                         scale: pr
-                        yaw: app.time * 0.25 + pi.to_f64().to_f32() * 0.9
-                        pitch: 0.22, roll: 0.0
+                        yaw: app.time * 0.22 + pi.to_f64().to_f32() * 0.9
+                        pitch: 0.18, roll: 0.0
                         mesh_id: MESH_PLANET
                         tint_r: 0.96, tint_g: 0.96, tint_b: 0.96
                         glow: 0.0, flags: INST_FLAG_PLANET
                         pad0: pl.map_id.biome_id()
                     })
-                    // Orbiting miniature 3D flagship silhouette for stationed fleets (signature Empire at War Galactic Map!)
+
+                    // 3D Faction Territory Ring lying flat on the galactic plane (y = 0) + vertical elevation stalk
+                    let (tr, tg, tb): (f32, f32, f32) = if sel { (1.0, 0.82, 0.26) }
+                        else if pl.owner == app.galactic.side_a { (0.34, 0.78, 1.0) }
+                        else if pl.owner == app.galactic.side_b { (1.0, 0.30, 0.24) }
+                        else { (0.72, 0.76, 0.84) }
+                    app.instances.push(MeshInstance {
+                        px: wp.x, py: 0.0, pz: wp.z
+                        scale: if sel { 8.6 } else { 6.6 }
+                        yaw: app.time * 0.25, pitch: 0.0, roll: 0.0
+                        mesh_id: MESH_RING
+                        tint_r: tr, tint_g: tg, tint_b: tb
+                        glow: if sel { 0.85 } else { 0.42 }
+                        flags: INST_FLAG_SEL_RING
+                    })
+                    if abs_f32(wp.y) > 0.35 {
+                        app.beams.push(BeamInstance {
+                            ax: wp.x, ay: 0.0, az: wp.z, width: 0.36
+                            bx: wp.x, by: wp.y, bz: wp.z, pad0: 0.0
+                            r: tr, g: tg, b: tb, alpha: 0.55
+                        })
+                    }
+
+                    // 3D Orbiting Fleet Capital Flagships physically circling each planet in 3D space!
                     if !pl.fleet_a.is_empty() {
                         let best_a = pl.fleet_a[0]
                         let best_cost: u32 = 0
@@ -861,20 +977,19 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                             let c = ship_spec(k).cost
                             if c > best_cost { best_cost = c; best_a = k }
                         }
-                        let ang_a = app.time * 0.55 + pi.to_f64().to_f32() * 1.3
-                        let orb_r = pr + 2.6
+                        let ang_a = app.time * 0.42 + pi.to_f64().to_f32() * 1.4
+                        let orb_r = pr + 4.8
                         let sp_a = ship_spec(best_a)
-                        let s_a = (if best_a.is_hero() { 2.5 } else if best_a.is_capital() { 2.1 } else { 1.45 }) / std.f32.max(1.0, sp_a.radius)
+                        let s_a = (if best_a.is_hero() { 3.4 } else if best_a.is_capital() { 2.9 } else { 2.0 }) / std.f32.max(1.0, sp_a.radius)
                         app.instances.push(MeshInstance {
-                            px: wx - orb_r * 0.95 + cos_f32(ang_a) * 0.35
-                            py: wy + pr * 0.62 + sin_f32(ang_a) * 0.25
-                            pz: 5.5
+                            px: wp.x + cos_f32(ang_a) * orb_r
+                            py: wp.y + 1.6
+                            pz: wp.z + sin_f32(ang_a) * orb_r
                             scale: s_a
-                            yaw: 0.72 + sin_f32(ang_a * 0.7) * 0.18
-                            pitch: 0.36, roll: -0.14
+                            yaw: -ang_a, pitch: 0.08, roll: -0.18
                             mesh_id: best_a.mesh_id()
                             tint_r: 0.95, tint_g: 0.97, tint_b: 1.0
-                            glow: 1.1, flags: 0
+                            glow: 1.15, flags: 0
                         })
                     }
                     if !pl.fleet_b.is_empty() {
@@ -884,53 +999,57 @@ priv fn run_game() -> u8 needs { MacEngine, std.sys.Env, std.sys.Fs } {
                             let c = ship_spec(k).cost
                             if c > best_cost_b { best_cost_b = c; best_b = k }
                         }
-                        let ang_b = app.time * 0.55 + pi.to_f64().to_f32() * 1.7 + 2.1
-                        let orb_r = pr + 2.6
+                        let ang_b = app.time * 0.42 + pi.to_f64().to_f32() * 1.7 + PI
+                        let orb_r = pr + 4.8
                         let sp_b = ship_spec(best_b)
-                        let s_b = (if best_b.is_hero() { 2.5 } else if best_b.is_capital() { 2.1 } else { 1.45 }) / std.f32.max(1.0, sp_b.radius)
+                        let s_b = (if best_b.is_hero() { 3.4 } else if best_b.is_capital() { 2.9 } else { 2.0 }) / std.f32.max(1.0, sp_b.radius)
                         app.instances.push(MeshInstance {
-                            px: wx + orb_r * 0.95 + cos_f32(ang_b) * 0.35
-                            py: wy + pr * 0.62 + sin_f32(ang_b) * 0.25
-                            pz: 5.5
+                            px: wp.x + cos_f32(ang_b) * orb_r
+                            py: wp.y + 1.6
+                            pz: wp.z + sin_f32(ang_b) * orb_r
                             scale: s_b
-                            yaw: -0.72 + sin_f32(ang_b * 0.7) * 0.18
-                            pitch: 0.36, roll: 0.14
+                            yaw: -ang_b, pitch: 0.08, roll: 0.18
                             mesh_id: best_b.mesh_id()
                             tint_r: 1.0, tint_g: 0.95, tint_b: 0.92
-                            glow: 1.1, flags: 0
+                            glow: 1.15, flags: 0
                         })
                     }
                 }
-                // Live 3D flagships flying along hyperspace lanes during fleet transit!
+
+                // 3. Live 3D Flagships Flying Along 3D Hyperspace Corridors with Ion Trails!
                 for tr in app.galactic.transits {
-                    let pa = app.galactic.planets[tr.info.from_idx]
-                    let pb = app.galactic.planets[tr.info.to_idx]
-                    let ax = pa.x * sw
-                    let ay = 56.0 + pa.y * (map_h - 62.0)
-                    let bx = pb.x * sw
-                    let by = 56.0 + pb.y * (map_h - 62.0)
-                    let tx = lerp_f32(ax, bx, tr.info.progress)
-                    let ty = lerp_f32(ay, by, tr.info.progress)
-                    let wx = ((tx / sw) * 2.0 - 1.0) * half_w
-                    let wy = (1.0 - (ty / sh) * 2.0) * half_h
+                    let wa = planet_world_pos(app.galactic.planets[tr.info.from_idx], tr.info.from_idx)
+                    let wb = planet_world_pos(app.galactic.planets[tr.info.to_idx], tr.info.to_idx)
+                    let pos = wa.lerp(wb, tr.info.progress)
+                    let tail = wa.lerp(wb, std.f32.max(0.0, tr.info.progress - 0.10))
+                    let dir = wb.sub(wa)
+                    let heading = atan2_f32(dir.x, dir.z)
                     let lead = if !tr.ships.is_empty() { tr.ships[0] } else { ShipKind.StarDestroyer }
-                    let heading = atan2_f32(bx - ax, -(by - ay))
-                    let s_tr = 2.0 / std.f32.max(1.0, ship_spec(lead).radius)
+                    let s_tr = 3.0 / std.f32.max(1.0, ship_spec(lead).radius)
                     app.instances.push(MeshInstance {
-                        px: wx, py: wy, pz: 6.5
+                        px: pos.x, py: pos.y + 1.2, pz: pos.z
                         scale: s_tr
-                        yaw: heading, pitch: 0.42, roll: 0.0
+                        yaw: heading, pitch: 0.0, roll: 0.0
                         mesh_id: lead.mesh_id()
                         tint_r: 1.0, tint_g: 0.98, tint_b: 0.92
-                        glow: 1.6, flags: 0
+                        glow: 1.8, flags: 0
+                    })
+                    let (er, eg, eb): (f32, f32, f32) = if tr.info.faction == app.galactic.side_a { (0.35, 0.85, 1.0) } else { (1.0, 0.36, 0.22) }
+                    app.beams.push(BeamInstance {
+                        ax: tail.x, ay: tail.y + 1.2, az: tail.z, width: 1.6
+                        bx: pos.x, by: pos.y + 1.2, bz: pos.z, pad0: 0.0
+                        r: er, g: eg, b: eb, alpha: 0.95
                     })
                 }
+
+                let geye = app.gcam.eye()
+                let gfwd = app.gcam.target.sub(geye).norm()
                 let u = FrameUniforms {
                     view_proj: gvp
-                    eye_x: 0.0, eye_y: 0.0, eye_z: 100.0
+                    eye_x: geye.x, eye_y: geye.y, eye_z: geye.z
                     time: app.time
-                    fwd_x: 0.0, fwd_y: 0.0, fwd_z: -1.0
-                    tan_half_fov: tan_f32(gcam.fov_y * 0.5)
+                    fwd_x: gfwd.x, fwd_y: gfwd.y, fwd_z: gfwd.z
+                    tan_half_fov: tan_f32(app.gcam.fov_y * 0.5)
                     nebula_r: 0.04, nebula_g: 0.07, nebula_b: 0.14
                     screen_w: sw
                     screen_h: sh
