@@ -101,7 +101,7 @@ pub fn SkirmishAi.step(mut ai: SkirmishAi, mut b: BattleState, dt: f32) {
 
     // 2. Call in counter-reinforcements near station
     let spos = b.station_pos(f)
-    let dir_x: f32 = if f == .Empire { 55.0 } else { -55.0 }
+    let dir_x: f32 = if f.is_side_a() { 55.0 } else { -55.0 }
     let spawn_pt = Vec3.new(spos.x + dir_x, 0.0, b.rng.range(-48.0, 48.0))
     let want: ShipKind = if tech >= 3 && creds >= 1600 && my_c < 2 {
         roster[4] // Star Destroyer / Mon Calamari

@@ -1,25 +1,40 @@
 namespace eaw
 
-test "skirmish initialization spawns both stations and fleets" {
+test "skirmish initialization spawns both stations and fleets (civil war & clone wars)" {
     let b = BattleState.new_skirmish(.Endor, .Empire, 101)
     assert b.station_alive(.Empire)
     assert b.station_alive(.Rebels)
     assert b.ships.len() >= 14
     assert b.credits_of(.Empire) == 1400
     assert b.credits_of(.Rebels) == 1400
+
+    let cw = BattleState.new_skirmish(.Coruscant, .Republic, 202)
+    assert cw.era == .CloneWars
+    assert cw.station_alive(.Republic)
+    assert cw.station_alive(.Separatists)
+    assert cw.credits_of(.Republic) == 1400
+    assert cw.credits_of(.Separatists) == 1400
 }
 
 test "reinforcements and station tech upgrade work" {
     let b = BattleState.new_skirmish(.Yavin, .Empire, 7)
-    // Tech starts at 2, ISD requires tech 3 -> refused before upgrade
     assert !b.request_reinforcement(.Empire, .StarDestroyer, Vec3.new(-100.0, 0.0, 0.0))
-    // Upgrade tech 2 -> 3 costs 1350
     assert b.upgrade_tech(.Empire)
     assert b.tech_of(.Empire) == 3
-    // Give credits and warp in an ISD!
-    b.credits_empire = 2000.0
+    b.credits_a = 2000.0
     assert b.request_reinforcement(.Empire, .StarDestroyer, Vec3.new(-90.0, 0.0, 0.0))
     assert b.credits_of(.Empire) == 400
+}
+
+test "clone wars venator reinforcement and combat" {
+    let cw = BattleState.new_skirmish(.Mustafar, .Republic, 33)
+    assert cw.upgrade_tech(.Republic)
+    cw.credits_a = 2000.0
+    assert cw.request_reinforcement(.Republic, .Venator, Vec3.new(-80.0, 0.0, 0.0))
+    for _ in 0..80 {
+        cw.step(0.033)
+    }
+    assert cw.elapsed > 2.0
 }
 
 test "bomber proton torpedoes bypass deflector shields to damage hardpoints" {
@@ -29,19 +44,16 @@ test "bomber proton torpedoes bypass deflector shields to damage hardpoints" {
     let .Some(idx) = b.find_ship_idx(isd_id) else { assert false; return }
     let shield_before = b.ships[idx].shield
     let hull_before = b.ships[idx].hull
-    // Spawn a Rebel Y-Wing right in front firing torpedoes
     let _ = b.spawn_ship(.YWing, .Rebels, Vec3.new(0.0, 0.0, 35.0), PI, false, false)
     for _ in 0..160 {
         b.step(0.025)
     }
     assert b.ships[idx].hull < hull_before
-    // Shield untouched by proton torpedoes!
     assert b.ships[idx].shield >= shield_before - 1.0
 }
 
 test "simulation steps cleanly with combat and particles" {
     let b = BattleState.new_skirmish(.Tatooine, .Empire, 55)
-    // Order all Empire ships to advance toward center
     b.select_all_combat()
     b.issue_move_order(Vec3.new(120.0, 0.0, 0.0))
     for _ in 0..200 {

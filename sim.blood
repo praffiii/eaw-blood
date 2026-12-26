@@ -1,4 +1,5 @@
-/// Fixed-timestep 3D Space Skirmish simulation for eaw-blood.
+/// Fixed-timestep 3D Space Skirmish simulation supporting BOTH eras:
+/// Galactic Civil War (Empire vs Rebels) and Clone Wars (Republic vs Separatists).
 namespace eaw
 
 @derive(Copy, Eq, Show)
@@ -27,24 +28,27 @@ pub struct AmbientAsteroid {
 
 pub struct BattleState {
     pub map: BattleMap
+    pub era: Era = .CivilWar
+    pub side_a: Faction = .Empire
+    pub side_b: Faction = .Rebels
     pub player_faction: Faction
     pub enemy_faction: Faction
     pub ships: Vec<Ship>
     pub projectiles: Vec<Projectile>
     pub particles: Vec<Particle>
     pub asteroids: Vec<AmbientAsteroid>
-    pub credits_empire: f32 = 1200.0
-    pub credits_rebels: f32 = 1200.0
-    pub tech_empire: u32 = 1
-    pub tech_rebels: u32 = 1
+    pub credits_a: f32 = 1200.0
+    pub credits_b: f32 = 1200.0
+    pub tech_a: u32 = 1
+    pub tech_b: u32 = 1
     pub pop_cap: u32 = 28
     pub elapsed: f32 = 0.0
     pub paused: bool = false
     pub next_ship_id: u32 = 1
     pub rng: Rng
     pub winner: Option<Faction> = .None
-    pub kills_empire: u32 = 0
-    pub kills_rebels: u32 = 0
+    pub kills_a: u32 = 0
+    pub kills_b: u32 = 0
     pub pending_reinforce: Option<ShipKind> = .None
     pub camera_shake_impulse: f32 = 0.0
     pub sound_events: Vec<SoundEvent>
@@ -53,35 +57,29 @@ pub struct BattleState {
 }
 
 pub fn BattleState.credits_of(b: BattleState, f: Faction) -> u32 {
-    match f {
-        .Empire => b.credits_empire.to_u64().to_u32()
-        .Rebels => b.credits_rebels.to_u64().to_u32()
-        .Neutral => 0
-    }
+    if f == b.side_a { b.credits_a.to_u64().to_u32() }
+    else if f == b.side_b { b.credits_b.to_u64().to_u32() }
+    else { 0 }
 }
 
 pub fn BattleState.tech_of(b: BattleState, f: Faction) -> u32 {
-    match f {
-        .Empire => b.tech_empire
-        .Rebels => b.tech_rebels
-        .Neutral => 1
-    }
+    if f == b.side_a { b.tech_a }
+    else if f == b.side_b { b.tech_b }
+    else { 1 }
 }
 
 pub fn BattleState.spend_credits(mut b: BattleState, f: Faction, amount: u32) -> bool {
     let cost = amount.to_f64().to_f32()
-    match f {
-        .Empire => {
-            if b.credits_empire < cost { return false }
-            b.credits_empire = b.credits_empire - cost
-            true
-        }
-        .Rebels => {
-            if b.credits_rebels < cost { return false }
-            b.credits_rebels = b.credits_rebels - cost
-            true
-        }
-        .Neutral => false
+    if f == b.side_a {
+        if b.credits_a < cost { return false }
+        b.credits_a = b.credits_a - cost
+        true
+    } else if f == b.side_b {
+        if b.credits_b < cost { return false }
+        b.credits_b = b.credits_b - cost
+        true
+    } else {
+        false
     }
 }
 
@@ -90,11 +88,8 @@ pub fn BattleState.pop_used(b: BattleState, f: Faction) -> u32 {
     for s in b.ships {
         if s.alive && s.faction == f && !s.is_garrison {
             let sp = ship_spec(s.kind)
-            if sp.squad_count > 1 {
-                total = total + 1
-            } else {
-                total = total + sp.pop
-            }
+            if sp.squad_count > 1 { total = total + 1 }
+            else { total = total + sp.pop }
         }
     }
     total
@@ -103,32 +98,25 @@ pub fn BattleState.pop_used(b: BattleState, f: Faction) -> u32 {
 pub fn BattleState.count_fighters(b: BattleState, f: Faction) -> u32 {
     let n: u32 = 0
     for s in b.ships {
-        if s.alive && s.faction == f && s.kind.is_fighter() {
-            n = n + 1
-        }
+        if s.alive && s.faction == f && s.kind.is_fighter() { n = n + 1 }
     }
     n
 }
 
 pub fn BattleState.station_alive(b: BattleState, f: Faction) -> bool {
     for s in b.ships {
-        if s.alive && s.faction == f && (s.kind is .ImperialStation | .RebelStation) {
-            return true
-        }
+        if s.alive && s.faction == f && s.kind.is_base_station() { return true }
     }
     false
 }
 
 pub fn BattleState.station_pos(b: BattleState, f: Faction) -> Vec3 {
     for s in b.ships {
-        if s.alive && s.faction == f && (s.kind is .ImperialStation | .RebelStation) {
-            return s.pos
-        }
+        if s.alive && s.faction == f && s.kind.is_base_station() { return s.pos }
     }
-    if f == .Empire { Vec3.new(-220.0, 0.0, 0.0) } else { Vec3.new(220.0, 0.0, 0.0) }
+    if f.is_side_a() { Vec3.new(-225.0, 0.0, 0.0) } else { Vec3.new(225.0, 0.0, 0.0) }
 }
 
-/// Checks whether a ship has an intact hardpoint of the requested kind.
 pub fn Ship.has_hardpoint(s: Ship, kind: HardpointKind) -> bool {
     if s.hardpoints.is_empty() { return true }
     let has_any = false
@@ -141,7 +129,6 @@ pub fn Ship.has_hardpoint(s: Ship, kind: HardpointKind) -> bool {
     !has_any
 }
 
-/// World-space position of hardpoint `idx` on ship `s`.
 pub fn Ship.hardpoint_world_pos(s: Ship, idx: u64) -> Vec3 {
     if idx >= s.hardpoints.len() { return s.pos }
     let lp = s.hardpoints[idx].local_pos
@@ -163,16 +150,12 @@ pub fn BattleState.spawn_ship(
     let fwd = forward_xz(yaw)
     let origin = pos.sub(fwd.scale(140.0))
     let ship = Ship {
-        id
-        kind
-        faction
+        id, kind, faction
         pos: if hyperspace { origin } else { pos }
         vel: Vec3.zero()
         yaw
-        hull: sp.hull
-        max_hull: sp.hull
-        shield: sp.shield
-        max_shield: sp.shield
+        hull: sp.hull, max_hull: sp.hull
+        shield: sp.shield, max_shield: sp.shield
         hyperspace_timer: if hyperspace { 0.75 } else { 0.0 }
         hyperspace_origin: pos
         hangar_timer: if sp.hangar_cooldown > 0.0 { sp.hangar_cooldown * 0.4 } else { 0.0 }
@@ -183,14 +166,13 @@ pub fn BattleState.spawn_ship(
     b.ships.push(move ship)
     if hyperspace {
         b.sound_events.push(.Hyperspace)
-        // Hyperspace exit flash particles
         for i in 0..10 {
             let spread = Vec3.new(b.rng.range(-4.0, 4.0), b.rng.range(-3.0, 3.0), b.rng.range(-4.0, 4.0))
             b.particles.push(Particle {
                 pos: pos.add(spread)
                 vel: fwd.scale(b.rng.range(18.0, 42.0)).add(spread.scale(1.5))
                 r: 0.45, g: 0.85, b: 1.0
-                size: 3.6 + (i % 3).to_f64().to_f32()
+                size: 3.4 + (i % 3).to_f64().to_f32()
                 age: 0.0, life: 0.45
             })
         }
@@ -215,16 +197,16 @@ pub fn BattleState.spawn_squadron(
     }
     let right = right_xz(yaw)
     let fwd = forward_xz(yaw)
+    // Dynamic 3D V-echelon formation with vertical stagger (never a flat cardboard grid!)
     for i in 0..count.to_u64() {
         let idx = i.to_f64().to_f32()
         let side = if i % 2 == 0 { 1.0 } else { -1.0 }
         let ring = ((i + 1) / 2).to_f64().to_f32()
-        let offset = right.scale(side * ring * 7.5).sub(fwd.scale(ring * 5.0)).add(Vec3.new(0.0, (idx - 1.5) * 1.4, 0.0))
+        let offset = right.scale(side * ring * 6.5).sub(fwd.scale(ring * 5.5)).add(Vec3.new(0.0, (idx - 1.5) * 2.2, 0.0))
         let _ = b.spawn_ship(kind, faction, center.add(offset), yaw, hyperspace && i == 0, is_garrison)
     }
 }
 
-/// Player or AI requests a reinforcement unit from hyperspace.
 pub fn BattleState.request_reinforcement(mut b: BattleState, faction: Faction, kind: ShipKind, target_pos: Vec3) -> bool {
     if kind.faction() != faction { return false }
     let sp = ship_spec(kind)
@@ -233,25 +215,21 @@ pub fn BattleState.request_reinforcement(mut b: BattleState, faction: Faction, k
     if !b.spend_credits(faction, sp.cost) { return false }
     let lim = b.map.map_half_size - 35.0
     let pos = Vec3.new(clamp_f32(target_pos.x, -lim, lim), 0.0, clamp_f32(target_pos.z, -lim, lim))
-    let yaw = if faction == .Empire { HALF_PI } else { -HALF_PI }
+    let yaw = if faction.is_side_a() { HALF_PI } else { -HALF_PI }
     b.spawn_squadron(kind, faction, pos, yaw, true, false)
     true
 }
 
-/// Upgrades a faction's Space Station tech level (1 -> 4), boosting station shields & unlocking heavy ships.
 pub fn BattleState.upgrade_tech(mut b: BattleState, faction: Faction) -> bool {
     let cur = b.tech_of(faction)
     if cur >= 4 || !b.station_alive(faction) { return false }
     let cost = tech_upgrade_cost(cur)
     if cost == 0 || !b.spend_credits(faction, cost) { return false }
-    match faction {
-        .Empire => b.tech_empire = cur + 1
-        .Rebels => b.tech_rebels = cur + 1
-        .Neutral => return false
-    }
-    // Boost station max shields and heal 25% on upgrade
+    if faction == b.side_a { b.tech_a = cur + 1 }
+    else if faction == b.side_b { b.tech_b = cur + 1 }
+    else { return false }
     for i in 0..b.ships.len() {
-        if b.ships[i].alive && b.ships[i].faction == faction && (b.ships[i].kind is .ImperialStation | .RebelStation) {
+        if b.ships[i].alive && b.ships[i].faction == faction && b.ships[i].kind.is_base_station() {
             b.ships[i].max_shield = b.ships[i].max_shield + 450.0
             b.ships[i].shield = std.f32.min(b.ships[i].max_shield, b.ships[i].shield + 600.0)
             b.ships[i].hull = std.f32.min(b.ships[i].max_hull, b.ships[i].hull + 450.0)
@@ -262,124 +240,132 @@ pub fn BattleState.upgrade_tech(mut b: BattleState, faction: Faction) -> bool {
 }
 
 priv fn populate_map_scenery(mut b: BattleState) {
-    // 3 capturable Tibanna Mining Asteroids across the mid-lane
-    let _ = b.spawn_ship(.MiningAsteroid, .Neutral, Vec3.new(0.0, 0.0, -135.0), 0.2, false, true)
-    let _ = b.spawn_ship(.MiningAsteroid, .Neutral, Vec3.new(0.0, 0.0, 0.0), 1.4, false, true)
-    let _ = b.spawn_ship(.MiningAsteroid, .Neutral, Vec3.new(0.0, 0.0, 135.0), 2.5, false, true)
+    // 2 capturable XQ-1 Tibanna Mining Platforms placed cleanly on the NORTH & SOUTH flanks
+    // (leaving the central capital-ship broadside lane 100% unobstructed and cinematic!)
+    let _ = b.spawn_ship(.MiningAsteroid, .Neutral, Vec3.new(0.0, 0.0, -165.0), 0.3, false, true)
+    let _ = b.spawn_ship(.MiningAsteroid, .Neutral, Vec3.new(0.0, 0.0, 165.0), 2.4, false, true)
 
-    // Ambient decorative asteroids
+    // Tasteful outer flank asteroid belt (never floating potatoes across hero ships!)
     let count = b.map.asteroid_count
-    for _ in 0..count {
-        let ax = b.rng.range(-270.0, 270.0)
-        let az = b.rng.range(-240.0, 240.0)
-        let ay = b.rng.range(-28.0, -8.0)
-        let sc = b.rng.range(2.2, 6.8)
+    for i in 0..count {
+        let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let ax = b.rng.range(-240.0, 240.0)
+        let az = side * b.rng.range(115.0, 235.0)
+        let ay = b.rng.range(-26.0, -9.0)
+        let sc = b.rng.range(2.0, 5.2)
         b.asteroids.push(AmbientAsteroid {
             pos: Vec3.new(ax, ay, az)
             scale: sc
             yaw: b.rng.range(0.0, TAU)
-            rot_speed: b.rng.range(-0.35, 0.35)
+            rot_speed: b.rng.range(-0.28, 0.28)
         })
     }
 }
 
-/// Initializes a classic 1v1 Space Skirmish (Empire on West, Rebels on East).
+/// Initializes a classic 1v1 Space Skirmish for EITHER era (Empire vs Rebels OR Republic vs Separatists).
 pub fn BattleState.new_skirmish(map_id: MapId, player_faction: Faction, seed: u64) -> BattleState {
+    let era = player_faction.era()
+    let side_a = Faction.side_a_of_era(era)
+    let side_b = Faction.side_b_of_era(era)
     let b = BattleState {
         map: battle_map(map_id)
+        era, side_a, side_b
         player_faction
         enemy_faction: player_faction.enemy()
         ships: Vec.with_capacity<Ship>(96)
         projectiles: Vec.with_capacity<Projectile>(256)
         particles: Vec.with_capacity<Particle>(512)
         asteroids: Vec.with_capacity<AmbientAsteroid>(32)
-        credits_empire: 1400.0
-        credits_rebels: 1400.0
-        tech_empire: 2
-        tech_rebels: 2
+        credits_a: 1400.0
+        credits_b: 1400.0
+        tech_a: 2
+        tech_b: 2
         rng: Rng.from_seed(seed)
         sound_events: Vec.with_capacity<SoundEvent>(32)
     }
 
-    // Imperial Base & Vanguard (West, facing +X = HALF_PI)
-    let _ = b.spawn_ship(.ImperialStation, .Empire, Vec3.new(-225.0, 0.0, 0.0), HALF_PI, false, true)
-    let _ = b.spawn_ship(.VictoryCruiser, .Empire, Vec3.new(-155.0, 0.0, -24.0), HALF_PI, false, false)
-    let _ = b.spawn_ship(.TartanCruiser, .Empire, Vec3.new(-145.0, 0.0, 26.0), HALF_PI, false, false)
-    b.spawn_squadron(.TieFighter, .Empire, Vec3.new(-125.0, 2.0, -5.0), HALF_PI, false, false)
+    let ra = faction_roster(side_a)
+    let rb = faction_roster(side_b)
 
-    // Rebel Base & Vanguard (East, facing -X = -HALF_PI)
-    let _ = b.spawn_ship(.RebelStation, .Rebels, Vec3.new(225.0, 0.0, 0.0), -HALF_PI, false, true)
-    let _ = b.spawn_ship(.NebulonFrigate, .Rebels, Vec3.new(155.0, 0.0, 24.0), -HALF_PI, false, false)
-    let _ = b.spawn_ship(.CorellianCorvette, .Rebels, Vec3.new(145.0, 0.0, -26.0), -HALF_PI, false, false)
-    b.spawn_squadron(.XWing, .Rebels, Vec3.new(125.0, 2.0, 5.0), -HALF_PI, false, false)
+    // Side A Base & Vanguard (West, facing +X = HALF_PI)
+    let _ = b.spawn_ship(station_kind_for(side_a), side_a, Vec3.new(-225.0, 0.0, 0.0), HALF_PI, false, true)
+    let _ = b.spawn_ship(ra[3], side_a, Vec3.new(-155.0, 0.0, -26.0), HALF_PI, false, false)
+    let _ = b.spawn_ship(ra[1], side_a, Vec3.new(-145.0, 0.0, 28.0), HALF_PI, false, false)
+    b.spawn_squadron(ra[0], side_a, Vec3.new(-125.0, 5.0, -6.0), HALF_PI, false, false)
+
+    // Side B Base & Vanguard (East, facing -X = -HALF_PI)
+    let _ = b.spawn_ship(station_kind_for(side_b), side_b, Vec3.new(225.0, 0.0, 0.0), -HALF_PI, false, true)
+    let _ = b.spawn_ship(rb[3], side_b, Vec3.new(155.0, 0.0, 26.0), -HALF_PI, false, false)
+    let _ = b.spawn_ship(rb[1], side_b, Vec3.new(145.0, 0.0, -28.0), -HALF_PI, false, false)
+    b.spawn_squadron(rb[0], side_b, Vec3.new(125.0, 5.0, 6.0), -HALF_PI, false, false)
 
     populate_map_scenery(mut b)
     b
 }
 
-/// Initializes a 3D Space Battle directly from a Galactic Conquest planetary invasion.
+/// Initializes a 3D Space Battle directly from a Galactic Conquest planetary invasion (both eras!).
 pub fn BattleState.new_galactic_battle(
     map_id: MapId,
     planet_idx: u64,
     player_faction: Faction,
-    emp_fleet: [ShipKind],
-    reb_fleet: [ShipKind],
+    fleet_a: [ShipKind],
+    fleet_b: [ShipKind],
     defender: Faction,
     station_level: u32,
     seed: u64,
 ) -> BattleState {
+    let era = player_faction.era()
+    let side_a = Faction.side_a_of_era(era)
+    let side_b = Faction.side_b_of_era(era)
     let b = BattleState {
         map: battle_map(map_id)
+        era, side_a, side_b
         player_faction
         enemy_faction: player_faction.enemy()
         ships: Vec.with_capacity<Ship>(96)
         projectiles: Vec.with_capacity<Projectile>(256)
         particles: Vec.with_capacity<Particle>(512)
         asteroids: Vec.with_capacity<AmbientAsteroid>(32)
-        credits_empire: 700.0
-        credits_rebels: 700.0
-        tech_empire: if defender == .Empire { station_level } else { 3 }
-        tech_rebels: if defender == .Rebels { station_level } else { 3 }
+        credits_a: 700.0
+        credits_b: 700.0
+        tech_a: if defender == side_a { station_level } else { 3 }
+        tech_b: if defender == side_b { station_level } else { 3 }
         rng: Rng.from_seed(seed)
         sound_events: Vec.with_capacity<SoundEvent>(32)
         is_galactic_battle: true
         galactic_planet_idx: planet_idx
     }
 
-    if defender == .Empire && station_level > 0 {
-        let _ = b.spawn_ship(.ImperialStation, .Empire, Vec3.new(-215.0, 0.0, 0.0), HALF_PI, false, true)
-    } else if defender == .Rebels && station_level > 0 {
-        let _ = b.spawn_ship(.RebelStation, .Rebels, Vec3.new(215.0, 0.0, 0.0), -HALF_PI, false, true)
+    if defender == side_a && station_level > 0 {
+        let _ = b.spawn_ship(station_kind_for(side_a), side_a, Vec3.new(-215.0, 0.0, 0.0), HALF_PI, false, true)
+    } else if defender == side_b && station_level > 0 {
+        let _ = b.spawn_ship(station_kind_for(side_b), side_b, Vec3.new(215.0, 0.0, 0.0), -HALF_PI, false, true)
     }
 
-    for i in 0..emp_fleet.len() {
+    for i in 0..fleet_a.len() {
         let row = (i / 3).to_f64().to_f32()
         let col = (i % 3).to_f64().to_f32() - 1.0
         let pos = Vec3.new(-155.0 + row * 28.0, 0.0, col * 38.0)
-        b.spawn_squadron(emp_fleet[i], .Empire, pos, HALF_PI, defender != .Empire, false)
+        b.spawn_squadron(fleet_a[i], side_a, pos, HALF_PI, defender != side_a, false)
     }
-    for i in 0..reb_fleet.len() {
+    for i in 0..fleet_b.len() {
         let row = (i / 3).to_f64().to_f32()
         let col = (i % 3).to_f64().to_f32() - 1.0
         let pos = Vec3.new(155.0 - row * 28.0, 0.0, col * 38.0)
-        b.spawn_squadron(reb_fleet[i], .Rebels, pos, -HALF_PI, defender != .Rebels, false)
+        b.spawn_squadron(fleet_b[i], side_b, pos, -HALF_PI, defender != side_b, false)
     }
 
     populate_map_scenery(mut b)
     b
 }
 
-/// Finds index of a ship by id.
 pub fn BattleState.find_ship_idx(b: BattleState, id: u32) -> Option<u64> {
     for i in 0..b.ships.len() {
-        if b.ships[i].alive && b.ships[i].id == id {
-            return .Some(i)
-        }
+        if b.ships[i].alive && b.ships[i].id == id { return .Some(i) }
     }
     .None
 }
 
-/// Returns the index of the first selected player ship, if any.
 pub fn BattleState.primary_selected_idx(b: BattleState) -> Option<u64> {
     let best: Option<u64> = .None
     let best_rad: f32 = -1.0
@@ -395,9 +381,7 @@ pub fn BattleState.primary_selected_idx(b: BattleState) -> Option<u64> {
 }
 
 pub fn BattleState.clear_selection(mut b: BattleState) {
-    for i in 0..b.ships.len() {
-        b.ships[i].selected = false
-    }
+    for i in 0..b.ships.len() { b.ships[i].selected = false }
 }
 
 pub fn BattleState.select_all_combat(mut b: BattleState) {
@@ -409,11 +393,8 @@ pub fn BattleState.select_all_combat(mut b: BattleState) {
 pub fn BattleState.assign_control_group(mut b: BattleState, group: u8) {
     for i in 0..b.ships.len() {
         if b.ships[i].alive && b.ships[i].faction == b.player_faction {
-            if b.ships[i].selected {
-                b.ships[i].control_group = group
-            } else if b.ships[i].control_group == group {
-                b.ships[i].control_group = 0
-            }
+            if b.ships[i].selected { b.ships[i].control_group = group }
+            else if b.ships[i].control_group == group { b.ships[i].control_group = 0 }
         }
     }
 }
@@ -421,9 +402,7 @@ pub fn BattleState.assign_control_group(mut b: BattleState, group: u8) {
 pub fn BattleState.recall_control_group(mut b: BattleState, group: u8) {
     let any = false
     for i in 0..b.ships.len() {
-        if b.ships[i].alive && b.ships[i].faction == b.player_faction && b.ships[i].control_group == group {
-            any = true
-        }
+        if b.ships[i].alive && b.ships[i].faction == b.player_faction && b.ships[i].control_group == group { any = true }
     }
     if !any { return }
     for i in 0..b.ships.len() {
@@ -431,25 +410,17 @@ pub fn BattleState.recall_control_group(mut b: BattleState, group: u8) {
     }
 }
 
-/// Box-selects all player ships whose screen projection falls inside `(x0, y0) .. (x1, y1)`.
 pub fn BattleState.select_in_box(
-    mut b: BattleState,
-    vp: Mat4,
-    sw: f32, sh: f32,
-    x0: f32, y0: f32, x1: f32, y1: f32,
-    additive: bool,
+    mut b: BattleState, vp: Mat4, sw: f32, sh: f32,
+    x0: f32, y0: f32, x1: f32, y1: f32, additive: bool,
 ) {
     let min_x = std.f32.min(x0, x1)
     let max_x = std.f32.max(x0, x1)
     let min_y = std.f32.min(y0, y1)
     let max_y = std.f32.max(y0, y1)
-    if !additive {
-        b.clear_selection()
-    }
+    if !additive { b.clear_selection() }
     for i in 0..b.ships.len() {
-        if !b.ships[i].alive || b.ships[i].faction != b.player_faction || b.ships[i].kind.is_station() {
-            continue
-        }
+        if !b.ships[i].alive || b.ships[i].faction != b.player_faction || b.ships[i].kind.is_station() { continue }
         if vp.project(b.ships[i].pos, sw, sh) is .Some(sc) {
             if sc.x >= min_x && sc.x <= max_x && sc.y >= min_y && sc.y <= max_y {
                 b.ships[i].selected = true
@@ -458,7 +429,6 @@ pub fn BattleState.select_in_box(
     }
 }
 
-/// Picks the closest ship to a screen click `(sx, sy)`.
 pub fn BattleState.pick_ship_screen(b: BattleState, vp: Mat4, sw: f32, sh: f32, sx: f32, sy: f32) -> Option<u64> {
     let best: Option<u64> = .None
     let best_d: f32 = 42.0
@@ -476,19 +446,13 @@ pub fn BattleState.pick_ship_screen(b: BattleState, vp: Mat4, sw: f32, sh: f32, 
     best
 }
 
-/// Picks a specific intact hardpoint on an enemy ship near `(sx, sy)` (for EAW hardpoint targeting!).
 pub fn BattleState.pick_enemy_hardpoint_screen(
-    b: BattleState,
-    vp: Mat4,
-    sw: f32, sh: f32,
-    sx: f32, sy: f32,
+    b: BattleState, vp: Mat4, sw: f32, sh: f32, sx: f32, sy: f32,
 ) -> Option<(u32, u64)> {
     let best: Option<(u32, u64)> = .None
     let best_d: f32 = 22.0
     for i in 0..b.ships.len() {
-        if !b.ships[i].alive || b.ships[i].faction == b.player_faction || b.ships[i].faction == .Neutral {
-            continue
-        }
+        if !b.ships[i].alive || b.ships[i].faction == b.player_faction || b.ships[i].faction == .Neutral { continue }
         for h in 0..b.ships[i].hardpoints.len() {
             if b.ships[i].hardpoints[h].destroyed { continue }
             let wp = b.ships[i].hardpoint_world_pos(h)
@@ -504,15 +468,12 @@ pub fn BattleState.pick_enemy_hardpoint_screen(
     best
 }
 
-/// Orders all selected player ships to move in formation around `dest`.
 pub fn BattleState.issue_move_order(mut b: BattleState, dest: Vec3) {
     let lim = b.map.map_half_size - 20.0
     let clamped = Vec3.new(clamp_f32(dest.x, -lim, lim), 0.0, clamp_f32(dest.z, -lim, lim))
     let count: u64 = 0
     for s in b.ships {
-        if s.alive && s.selected && s.faction == b.player_faction && !s.kind.is_station() {
-            count = count + 1
-        }
+        if s.alive && s.selected && s.faction == b.player_faction && !s.kind.is_station() { count = count + 1 }
     }
     if count == 0 { return }
     let idx: u64 = 0
@@ -532,7 +493,6 @@ pub fn BattleState.issue_move_order(mut b: BattleState, dest: Vec3) {
     b.sound_events.push(.UiClick)
 }
 
-/// Orders all selected player ships to focus-fire an enemy ship (and optionally a specific hardpoint!).
 pub fn BattleState.issue_attack_order(mut b: BattleState, target_id: u32, hp_idx: Option<u64>) {
     let any = false
     for i in 0..b.ships.len() {
@@ -543,26 +503,20 @@ pub fn BattleState.issue_attack_order(mut b: BattleState, target_id: u32, hp_idx
             any = true
         }
     }
-    if any {
-        b.sound_events.push(.UiClick)
-    }
+    if any { b.sound_events.push(.UiClick) }
 }
 
 priv fn spawn_explosion(mut b: BattleState, pos: Vec3, big: bool) {
-    // Expanding Star Wars shockwave ring (negative size triggers ring shader in Metal!)
     b.particles.push(Particle {
-        pos
-        vel: Vec3.zero()
-        r: 1.0, g: 0.78, b: 0.40
-        size: if big { -26.0 } else { -8.5 }
+        pos, vel: Vec3.zero()
+        r: 1.0, g: 0.72, b: 0.32
+        size: if big { -28.0 } else { -9.0 }
         age: 0.0, life: if big { 0.85 } else { 0.42 }
     })
-    // Blazing white-hot core flash
     b.particles.push(Particle {
-        pos
-        vel: Vec3.zero()
-        r: 1.0, g: 0.96, b: 0.85
-        size: if big { 14.0 } else { 5.2 }
+        pos, vel: Vec3.zero()
+        r: 1.0, g: 0.94, b: 0.80
+        size: if big { 14.0 } else { 4.8 }
         age: 0.0, life: if big { 0.35 } else { 0.20 }
     })
     let count: u64 = if big { 42 } else { 16 }
@@ -571,9 +525,9 @@ priv fn spawn_explosion(mut b: BattleState, pos: Vec3, big: bool) {
         let speed = if big { b.rng.range(10.0, 52.0) } else { b.rng.range(6.0, 26.0) }
         let hot = i % 3 == 0
         let r = 1.0
-        let g = if hot { 0.90 } else { b.rng.range(0.30, 0.62) }
-        let bl = if hot { 0.58 } else { 0.10 }
-        let sz = if big { b.rng.range(3.8, 10.5) } else { b.rng.range(1.6, 4.4) }
+        let g = if hot { 0.86 } else { b.rng.range(0.28, 0.56) }
+        let bl = if hot { 0.48 } else { 0.08 }
+        let sz = if big { b.rng.range(3.6, 9.5) } else { b.rng.range(1.5, 4.0) }
         let life = if big { b.rng.range(0.65, 1.50) } else { b.rng.range(0.30, 0.75) }
         b.particles.push(Particle {
             pos: pos.add(dir.scale(b.rng.range(0.0, if big { 6.5 } else { 1.6 })))
@@ -600,41 +554,29 @@ priv fn fire_projectile(
     weapon: WeaponKind,
     damage: f32,
 ) {
-    let jitter = Vec3.new(b.rng.range(-1.8, 1.8), b.rng.range(-1.2, 1.2), b.rng.range(-1.8, 1.8))
+    let jitter = Vec3.new(b.rng.range(-1.6, 1.6), b.rng.range(-1.0, 1.0), b.rng.range(-1.6, 1.6))
     let dir = target_pos.add(jitter).sub(origin).norm()
+    // Razor-sharp, sleek elongated Star Wars plasma bolts (no blurry marshmallows!)
     let (speed, length, width, ttl, bypass): (f32, f32, f32, f32, bool) = match weapon {
-        .EmpireLaser => (175.0, 7.5, 0.48, 1.1, false)
-        .RebelLaser => (175.0, 7.5, 0.48, 1.1, false)
-        .EmpireTurbolaser => (145.0, 12.0, 0.85, 1.6, false)
-        .RebelTurbolaser => (145.0, 12.0, 0.85, 1.6, false)
-        .IonBolt => (135.0, 10.5, 0.90, 1.7, false)
-        .ProtonTorpedo => (82.0, 5.2, 1.05, 2.6, true)
+        .EmpireLaser | .RebelLaser | .RepublicLaser => (185.0, 8.0, 0.26, 1.1, false)
+        .EmpireTurbolaser | .RebelTurbolaser | .RepublicTurbolaser => (155.0, 13.5, 0.46, 1.6, false)
+        .IonBolt => (140.0, 11.5, 0.52, 1.7, false)
+        .ProtonTorpedo => (86.0, 5.5, 0.62, 2.6, true)
     }
     b.projectiles.push(Projectile {
-        pos: origin
-        vel: dir.scale(speed)
-        dir
-        owner_id
-        target_id
-        target_hp_idx
-        faction
-        weapon
-        damage
-        ttl
-        length
-        width
+        pos: origin, vel: dir.scale(speed), dir
+        owner_id, target_id, target_hp_idx, faction, weapon, damage, ttl, length, width
         bypass_shield: bypass
     })
     match weapon {
         .EmpireLaser => b.sound_events.push(.EmpireLaser)
-        .RebelLaser => b.sound_events.push(.RebelLaser)
-        .EmpireTurbolaser | .RebelTurbolaser => b.sound_events.push(.Turbolaser)
+        .RebelLaser | .RepublicLaser => b.sound_events.push(.RebelLaser)
+        .EmpireTurbolaser | .RebelTurbolaser | .RepublicTurbolaser => b.sound_events.push(.Turbolaser)
         .IonBolt => b.sound_events.push(.IonBolt)
         .ProtonTorpedo => b.sound_events.push(.Torpedo)
     }
 }
 
-/// Applies damage to a target ship (shield absorption, hardpoint destruction, hull destruction).
 priv fn apply_damage(mut b: BattleState, idx: u64, dmg: f32, weapon: WeaponKind, hp_idx: i32) {
     if !b.ships[idx].alive { return }
     let bypass = weapon is .ProtonTorpedo
@@ -655,14 +597,12 @@ priv fn apply_damage(mut b: BattleState, idx: u64, dmg: f32, weapon: WeaponKind,
         }
     }
 
-    // Apply damage to specific hardpoint if capital ship / station
     let hcount = b.ships[idx].hardpoints.len()
     if hcount > 0 {
         let pick: Option<u64> = .None
         if hp_idx >= 0 && hp_idx.to_u64() < hcount && !b.ships[idx].hardpoints[hp_idx.to_u64()].destroyed {
             pick = .Some(hp_idx.to_u64())
         } else {
-            // Find first intact hardpoint (random bias)
             let start = (b.rng.next_u64() % hcount)
             for off in 0..hcount {
                 let k = (start + off) % hcount
@@ -693,23 +633,22 @@ priv fn apply_damage(mut b: BattleState, idx: u64, dmg: f32, weapon: WeaponKind,
         b.ships[idx].selected = false
         let pos = b.ships[idx].pos
         let is_big = b.ships[idx].kind.is_capital() || b.ships[idx].kind.is_station()
-        if b.ships[idx].faction == .Empire {
-            b.kills_rebels = b.kills_rebels + 1
-            b.credits_rebels = b.credits_rebels + (if is_big { 220.0 } else { 45.0 })
-        } else if b.ships[idx].faction == .Rebels {
-            b.kills_empire = b.kills_empire + 1
-            b.credits_empire = b.credits_empire + (if is_big { 220.0 } else { 45.0 })
+        if b.ships[idx].faction == b.side_a {
+            b.kills_b = b.kills_b + 1
+            b.credits_b = b.credits_b + (if is_big { 220.0 } else { 45.0 })
+        } else if b.ships[idx].faction == b.side_b {
+            b.kills_a = b.kills_a + 1
+            b.credits_a = b.credits_a + (if is_big { 220.0 } else { 45.0 })
         }
         spawn_explosion(mut b, pos, is_big)
     }
 }
 
-/// Finds best enemy target within `max_range` (preferring preferred ship class match).
 priv fn find_best_enemy(b: BattleState, shooter_idx: u64, max_range: f32) -> Option<u64> {
     let shooter = b.ships[shooter_idx]
     let best: Option<u64> = .None
     let best_score: f32 = 999999.0
-    let is_anti_fighter = shooter.kind is .TartanCruiser | .CorellianCorvette | .TieFighter | .XWing
+    let is_anti_fighter = shooter.kind is .TartanCruiser | .CorellianCorvette | .RepublicCorvette | .Recusant | .TieFighter | .XWing | .V19Torrent | .VultureDroid
     let is_anti_cap = shooter.kind.is_bomber() || shooter.kind.is_capital()
 
     for j in 0..b.ships.len() {
@@ -729,45 +668,39 @@ priv fn find_best_enemy(b: BattleState, shooter_idx: u64, max_range: f32) -> Opt
     best
 }
 
-/// Steps the entire 3D Space Battle forward by `dt` seconds.
 pub fn BattleState.step(mut b: BattleState, dt: f32) {
     if b.paused || b.winner.is_some() { return }
     let step_dt = clamp_f32(dt, 0.001, 0.05)
     b.elapsed = b.elapsed + step_dt
     b.camera_shake_impulse = 0.0
 
-    // Passive credit income + mining asteroid income
-    let emp_mines: f32 = 0.0
-    let reb_mines: f32 = 0.0
+    let a_mines: f32 = 0.0
+    let b_mines: f32 = 0.0
     for s in b.ships {
         if s.alive && s.kind == .MiningAsteroid {
-            if s.faction == .Empire { emp_mines = emp_mines + 1.0 }
-            else if s.faction == .Rebels { reb_mines = reb_mines + 1.0 }
+            if s.faction == b.side_a { a_mines = a_mines + 1.0 }
+            else if s.faction == b.side_b { b_mines = b_mines + 1.0 }
         }
     }
-    b.credits_empire = b.credits_empire + (18.0 + emp_mines * 24.0) * step_dt
-    b.credits_rebels = b.credits_rebels + (18.0 + reb_mines * 24.0) * step_dt
+    b.credits_a = b.credits_a + (18.0 + a_mines * 24.0) * step_dt
+    b.credits_b = b.credits_b + (18.0 + b_mines * 24.0) * step_dt
 
-    // Rotate decorative asteroids
     for i in 0..b.asteroids.len() {
         b.asteroids[i].yaw = wrap_angle(b.asteroids[i].yaw + b.asteroids[i].rot_speed * step_dt)
     }
 
-    // Update ships: hyperspace, capture, shields, steering, weapons, hangars
     let nships = b.ships.len()
     for i in 0..nships {
         if !b.ships[i].alive { continue }
         let sp = ship_spec(b.ships[i].kind)
 
-        // Shield flash decay & regeneration
         if b.ships[i].shield_hit_flash > 0.0 {
-            b.ships[i].shield_hit_flash = std.f32.max(0.0, b.ships[i].shield_hit_flash - step_dt * 3.0)
+            b.ships[i].shield_hit_flash = std.f32.max(0.0, b.ships[i].shield_hit_flash - step_dt * 3.8)
         }
         if b.ships[i].max_shield > 0.0 && b.ships[i].has_hardpoint(.ShieldGenerator) {
             b.ships[i].shield = std.f32.min(b.ships[i].max_shield, b.ships[i].shield + sp.shield_regen * step_dt)
         }
 
-        // Hyperspace jump-in glide
         if b.ships[i].hyperspace_timer > 0.0 {
             b.ships[i].hyperspace_timer = std.f32.max(0.0, b.ships[i].hyperspace_timer - step_dt)
             let t = 1.0 - (b.ships[i].hyperspace_timer / 0.75)
@@ -778,35 +711,32 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             continue
         }
 
-        // Mining asteroid capture logic
         if b.ships[i].kind == .MiningAsteroid {
             b.ships[i].yaw = wrap_angle(b.ships[i].yaw + 0.08 * step_dt)
-            let emp_near: u32 = 0
-            let reb_near: u32 = 0
+            let a_near: u32 = 0
+            let b_near: u32 = 0
             let mpos = b.ships[i].pos
             for j in 0..nships {
                 if j == i || !b.ships[j].alive || b.ships[j].kind.is_station() { continue }
                 if b.ships[j].pos.dist(mpos) < 55.0 {
-                    if b.ships[j].faction == .Empire { emp_near = emp_near + 1 }
-                    else if b.ships[j].faction == .Rebels { reb_near = reb_near + 1 }
+                    if b.ships[j].faction == b.side_a { a_near = a_near + 1 }
+                    else if b.ships[j].faction == b.side_b { b_near = b_near + 1 }
                 }
             }
-            if emp_near > reb_near {
+            if a_near > b_near {
                 b.ships[i].capture_progress = clamp_f32(b.ships[i].capture_progress + step_dt * 0.25, -1.0, 1.0)
-                if b.ships[i].capture_progress >= 1.0 { b.ships[i].faction = .Empire }
-            } else if reb_near > emp_near {
+                if b.ships[i].capture_progress >= 1.0 { b.ships[i].faction = b.side_a }
+            } else if b_near > a_near {
                 b.ships[i].capture_progress = clamp_f32(b.ships[i].capture_progress - step_dt * 0.25, -1.0, 1.0)
-                if b.ships[i].capture_progress <= -1.0 { b.ships[i].faction = .Rebels }
+                if b.ships[i].capture_progress <= -1.0 { b.ships[i].faction = b.side_b }
             }
             continue
         }
 
-        // Resolve current attack target
         let target_idx: Option<u64> = .None
         if b.ships[i].attack_target_id is .Some(tid) {
-            if b.find_ship_idx(tid) is .Some(ti) {
-                target_idx = .Some(ti)
-            } else {
+            if b.find_ship_idx(tid) is .Some(ti) { target_idx = .Some(ti) }
+            else {
                 b.ships[i].attack_target_id = .None
                 b.ships[i].target_hardpoint_idx = .None
             }
@@ -816,7 +746,6 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             target_idx = find_best_enemy(b, i, aggro_range)
         }
 
-        // Steering & movement (skip for stationary bases, just gentle spin)
         if b.ships[i].kind.is_station() {
             b.ships[i].yaw = wrap_angle(b.ships[i].yaw + sp.turn_rate * step_dt)
         } else {
@@ -829,17 +758,14 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                     let tpos = b.ships[ti].pos
                     let dist = b.ships[i].pos.dist(tpos)
                     if b.ships[i].kind.is_fighter() {
-                        // Fighters strafe & orbit around target!
                         let orbit_ang = atan2_f32(b.ships[i].pos.x - tpos.x, b.ships[i].pos.z - tpos.z) + 0.9
-                        let orbit_r = b.ships[ti].radius + 24.0
-                        let orbit_y = 6.0 + sin_f32(b.elapsed * 1.6 + b.ships[i].id.to_f64().to_f32()) * 5.0
+                        let orbit_r = b.ships[ti].radius + 26.0
+                        let orbit_y = 8.0 + sin_f32(b.elapsed * 1.6 + b.ships[i].id.to_f64().to_f32()) * 6.0
                         goal_opt = .Some(Vec3.new(tpos.x + sin_f32(orbit_ang) * orbit_r, orbit_y, tpos.z + cos_f32(orbit_ang) * orbit_r))
                         desired_standoff = 2.0
                     } else {
                         desired_standoff = sp.range * 0.72
-                        if dist > desired_standoff {
-                            goal_opt = .Some(tpos)
-                        }
+                        if dist > desired_standoff { goal_opt = .Some(tpos) }
                     }
                 }
             }
@@ -857,8 +783,7 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                     let max_turn = sp.turn_rate * step_dt
                     let turn = clamp_f32(diff, -max_turn, max_turn)
                     b.ships[i].yaw = wrap_angle(b.ships[i].yaw + turn)
-                    // Fighter banking into turns!
-                    let bank_target = if b.ships[i].kind.is_fighter() { clamp_f32(-diff * 0.9, -0.75, 0.75) } else { clamp_f32(-diff * 0.15, -0.14, 0.14) }
+                    let bank_target = if b.ships[i].kind.is_fighter() { clamp_f32(-diff * 0.9, -0.78, 0.78) } else { clamp_f32(-diff * 0.15, -0.14, 0.14) }
                     b.ships[i].roll = lerp_f32(b.ships[i].roll, bank_target, step_dt * 5.0)
                     let thrust = if abs_f32(diff) < 1.1 || b.ships[i].kind.is_fighter() { max_speed } else { max_speed * 0.35 }
                     let fwd = forward_xz(b.ships[i].yaw)
@@ -866,18 +791,16 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                     b.ships[i].vel = b.ships[i].vel.lerp(desired_vel, clamp_f32(step_dt * 3.5, 0.0, 1.0))
                 }
             } else {
-                // Idle gentle braking & level out
                 b.ships[i].vel = b.ships[i].vel.scale(clamp_f32(1.0 - step_dt * 2.5, 0.0, 1.0))
                 b.ships[i].roll = lerp_f32(b.ships[i].roll, 0.0, step_dt * 3.0)
             }
 
-            // Soft separation so ships don't overlap
             let sep = Vec3.zero()
             let my_pos = b.ships[i].pos
             let my_rad = b.ships[i].radius
             for j in 0..nships {
                 if j == i || !b.ships[j].alive { continue }
-                let min_d = (my_rad + b.ships[j].radius) * 0.92
+                let min_d = (my_rad + b.ships[j].radius) * 0.94
                 let dvec = my_pos.sub(b.ships[j].pos)
                 let dsq = dvec.x * dvec.x + dvec.z * dvec.z
                 if dsq > 0.01 && dsq < min_d * min_d {
@@ -896,7 +819,6 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             }
         }
 
-        // Weapon firing: hardpoint batteries on capital ships/stations, main guns on fighters/corvettes
         if target_idx is .Some(ti) {
             let tpos = b.ships[ti].pos
             let tid = b.ships[ti].id
@@ -917,7 +839,7 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                         b.ships[i].fire_cooldown = sp.fire_cooldown * b.rng.range(0.85, 1.15)
                         let origin = b.ships[i].pos.add(forward_xz(b.ships[i].yaw).scale(b.ships[i].radius * 0.8))
                         fire_projectile(mut b, b.ships[i].id, b.ships[i].faction, origin, tid, aim_pos, hp_target_i32, sp.weapon, sp.damage)
-                        if b.ships[i].kind == .TieFighter && (b.rng.next_u64() % 7 == 0) {
+                        if (b.ships[i].kind is .TieFighter | .VultureDroid) && (b.rng.next_u64() % 7 == 0) {
                             b.sound_events.push(.TieScreech)
                         }
                     }
@@ -939,7 +861,6 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
             }
         }
 
-        // Hangar bay auto-spawning fighter squadrons (while Hangar hardpoint is intact!)
         if sp.hangar_spawn_kind is .Some(fkind) && b.ships[i].has_hardpoint(.Hangar) {
             b.ships[i].hangar_timer = b.ships[i].hangar_timer - step_dt
             if b.ships[i].hangar_timer <= 0.0 {
@@ -954,7 +875,6 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
         }
     }
 
-    // Step projectiles & collision detection
     let kept_proj = Vec.with_capacity<Projectile>(b.projectiles.len())
     for p in b.projectiles {
         let np = p
@@ -962,7 +882,6 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
         np.ttl = np.ttl - step_dt
         if np.ttl <= 0.0 { continue }
 
-        // Homing nudge for proton torpedoes
         if np.weapon == .ProtonTorpedo {
             if b.find_ship_idx(np.target_id) is .Some(ti) {
                 let to_t = b.ships[ti].pos.sub(np.pos).norm()
@@ -974,37 +893,32 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
 
         let hit = false
         for j in 0..b.ships.len() {
-            if !b.ships[j].alive || b.ships[j].faction == np.faction || b.ships[j].faction == .Neutral {
-                continue
-            }
+            if !b.ships[j].alive || b.ships[j].faction == np.faction || b.ships[j].faction == .Neutral { continue }
             let r = b.ships[j].radius + 1.8
             if np.pos.dist_sq(b.ships[j].pos) <= r * r {
                 apply_damage(mut b, j, np.damage, np.weapon, np.target_hp_idx)
-                // Impact spark particles
                 let (pr, pg, pb): (f32, f32, f32) = match np.weapon {
-                    .EmpireLaser | .EmpireTurbolaser => (0.30, 1.0, 0.42)
-                    .RebelLaser | .RebelTurbolaser => (1.0, 0.28, 0.25)
+                    .EmpireLaser | .EmpireTurbolaser => (0.25, 1.0, 0.36)
+                    .RebelLaser | .RebelTurbolaser => (1.0, 0.24, 0.20)
+                    .RepublicLaser | .RepublicTurbolaser => (0.24, 0.68, 1.0)
                     .IonBolt => (0.35, 0.78, 1.0)
-                    .ProtonTorpedo => (1.0, 0.72, 0.20)
+                    .ProtonTorpedo => (1.0, 0.70, 0.20)
                 }
                 for _ in 0..4 {
                     b.particles.push(Particle {
                         pos: np.pos
                         vel: Vec3.new(b.rng.range(-14.0, 14.0), b.rng.range(-10.0, 10.0), b.rng.range(-14.0, 14.0))
-                        r: pr, g: pg, b: pb, size: 2.2, age: 0.0, life: 0.28
+                        r: pr, g: pg, b: pb, size: 2.0, age: 0.0, life: 0.26
                     })
                 }
                 hit = true
                 break
             }
         }
-        if !hit {
-            kept_proj.push(np)
-        }
+        if !hit { kept_proj.push(np) }
     }
     b.projectiles = move kept_proj
 
-    // Step particles
     let kept_part = Vec.with_capacity<Particle>(b.particles.len())
     for pt in b.particles {
         let np = pt
@@ -1017,23 +931,18 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
     }
     b.particles = move kept_part
 
-    // Check victory/defeat
-    let emp_alive: u32 = 0
-    let reb_alive: u32 = 0
+    let a_alive: u32 = 0
+    let b_alive: u32 = 0
     for s in b.ships {
         if s.alive && s.kind != .MiningAsteroid {
-            if s.faction == .Empire { emp_alive = emp_alive + 1 }
-            else if s.faction == .Rebels { reb_alive = reb_alive + 1 }
+            if s.faction == b.side_a { a_alive = a_alive + 1 }
+            else if s.faction == b.side_b { b_alive = b_alive + 1 }
         }
     }
-    if emp_alive == 0 {
-        b.winner = .Some(.Rebels)
-    } else if reb_alive == 0 {
-        b.winner = .Some(.Empire)
-    }
+    if a_alive == 0 { b.winner = .Some(b.side_b) }
+    else if b_alive == 0 { b.winner = .Some(b.side_a) }
 }
 
-/// Computes an exciting focal point (centroid of active capital combat) for Cinematic Camera.
 pub fn BattleState.action_focus_point(b: BattleState) -> Vec3 {
     let sum = Vec3.zero()
     let count: f32 = 0.0
@@ -1043,9 +952,5 @@ pub fn BattleState.action_focus_point(b: BattleState) -> Vec3 {
             count = count + 1.0
         }
     }
-    if count > 0.0 {
-        sum.scale(1.0 / count)
-    } else {
-        Vec3.zero()
-    }
+    if count > 0.0 { sum.scale(1.0 / count) } else { Vec3.zero() }
 }

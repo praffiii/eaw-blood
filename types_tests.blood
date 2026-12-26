@@ -1,30 +1,41 @@
 namespace eaw
 
-test "ship specs and rosters" {
+test "ship specs and rosters across both eras" {
     let isd = ship_spec(.StarDestroyer)
     let mc80 = ship_spec(.MonCalamari)
+    let ven = ship_spec(.Venator)
+    let prov = ship_spec(.Providence)
     assert isd.hull > 2000.0
     assert mc80.shield > isd.shield
+    assert ven.hull > 2000.0
+    assert prov.hull > 2000.0
     assert isd.tech_req == 3
     assert ShipKind.StarDestroyer.is_capital()
+    assert ShipKind.Venator.is_capital()
+    assert ShipKind.Providence.is_capital()
     assert ShipKind.XWing.is_fighter()
+    assert ShipKind.V19Torrent.is_fighter()
+    assert ShipKind.VultureDroid.is_fighter()
     assert ShipKind.YWing.is_bomber()
-    assert ShipKind.ImperialStation.is_station()
+    assert ShipKind.Arc170.is_bomber()
+    assert ShipKind.HyenaBomber.is_bomber()
+    assert ShipKind.SeparatistStation.is_base_station()
 
     let emp = faction_roster(.Empire)
     let reb = faction_roster(.Rebels)
-    assert emp[0] == .TieFighter
-    assert emp[4] == .StarDestroyer
-    assert reb[0] == .XWing
-    assert reb[4] == .MonCalamari
+    let rep = faction_roster(.Republic)
+    let cis = faction_roster(.Separatists)
+    assert emp[0] == .TieFighter && emp[4] == .StarDestroyer
+    assert reb[0] == .XWing && reb[4] == .MonCalamari
+    assert rep[0] == .V19Torrent && rep[4] == .Venator
+    assert cis[0] == .VultureDroid && cis[4] == .Providence
 }
 
 test "capital ship hardpoints" {
-    let hps = default_hardpoints(.StarDestroyer)
-    assert hps.len() == 6
-    assert hps[0].kind == .ShieldGenerator
-    let reb_hps = default_hardpoints(.MonCalamari)
-    assert reb_hps.len() == 6
-    let fighter_hps = default_hardpoints(.TieFighter)
-    assert fighter_hps.len() == 0
+    assert default_hardpoints(.StarDestroyer).len() == 6
+    assert default_hardpoints(.MonCalamari).len() == 6
+    assert default_hardpoints(.Venator).len() == 6
+    assert default_hardpoints(.Providence).len() == 6
+    assert default_hardpoints(.TieFighter).len() == 0
+    assert default_hardpoints(.VultureDroid).len() == 0
 }

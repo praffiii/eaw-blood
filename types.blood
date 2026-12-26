@@ -1,17 +1,64 @@
-/// Star Wars: Empire at War ship catalog, hardpoints, projectiles, and battle map definitions.
+/// Star Wars: Empire at War ship catalog, eras (Galactic Civil War & Clone Wars),
+/// hardpoints, projectiles, and battle map definitions.
 namespace eaw
+
+@derive(Copy, Eq, Show)
+pub enum Era {
+    CivilWar
+    CloneWars
+}
+
+pub fn Era.label(e: Era) -> str {
+    match e {
+        .CivilWar => "GALACTIC CIVIL WAR"
+        .CloneWars => "THE CLONE WARS"
+    }
+}
 
 @derive(Copy, Eq, Show)
 pub enum Faction {
     Empire
     Rebels
+    Republic
+    Separatists
     Neutral
+}
+
+pub fn Faction.era(f: Faction) -> Era {
+    match f {
+        .Empire | .Rebels | .Neutral => .CivilWar
+        .Republic | .Separatists => .CloneWars
+    }
+}
+
+pub fn Faction.is_side_a(f: Faction) -> bool {
+    f is .Empire | .Republic
+}
+
+pub fn Faction.is_side_b(f: Faction) -> bool {
+    f is .Rebels | .Separatists
+}
+
+pub fn Faction.side_a_of_era(e: Era) -> Faction {
+    match e {
+        .CivilWar => .Empire
+        .CloneWars => .Republic
+    }
+}
+
+pub fn Faction.side_b_of_era(e: Era) -> Faction {
+    match e {
+        .CivilWar => .Rebels
+        .CloneWars => .Separatists
+    }
 }
 
 pub fn Faction.enemy(f: Faction) -> Faction {
     match f {
         .Empire => .Rebels
         .Rebels => .Empire
+        .Republic => .Separatists
+        .Separatists => .Republic
         .Neutral => .Neutral
     }
 }
@@ -20,29 +67,66 @@ pub fn Faction.label(f: Faction) -> str {
     match f {
         .Empire => "GALACTIC EMPIRE"
         .Rebels => "REBEL ALLIANCE"
+        .Republic => "GALACTIC REPUBLIC"
+        .Separatists => "SEPARATIST ALLIANCE"
         .Neutral => "NEUTRAL"
     }
 }
 
-/// Every distinct unit/structure type in space combat.
+pub fn Faction.short_tag(f: Faction) -> str {
+    match f {
+        .Empire => "IMP"
+        .Rebels => "REB"
+        .Republic => "REP"
+        .Separatists => "CIS"
+        .Neutral => "NEU"
+    }
+}
+
+/// 0 = Empire Cog, 1 = Rebel Starbird, 2 = Republic Open Circle Crest, 3 = Separatist Hex Crest
+pub fn Faction.emblem_id(f: Faction) -> u32 {
+    match f {
+        .Empire => 0
+        .Rebels => 1
+        .Republic => 2
+        .Separatists => 3
+        .Neutral => 0
+    }
+}
+
+/// Every distinct unit/structure type across BOTH eras (25 real sculpted Star Wars ships & stations).
 @derive(Copy, Eq, Show)
 pub enum ShipKind {
-    // Galactic Empire
+    // Galactic Empire (0..5)
     StarDestroyer
     VictoryCruiser
     TartanCruiser
     TieFighter
     TieBomber
     ImperialStation
-    // Rebel Alliance
+    // Rebel Alliance (6..11)
     MonCalamari
     NebulonFrigate
     CorellianCorvette
     XWing
     YWing
     RebelStation
-    // Objective / Neutral
+    // Objective / Neutral (12)
     MiningAsteroid
+    // Galactic Republic — Clone Wars (13..18)
+    Venator
+    Acclamator
+    RepublicCorvette
+    V19Torrent
+    Arc170
+    RepublicStation
+    // Separatist Alliance / CIS — Clone Wars (19..24)
+    Providence
+    Munificent
+    Recusant
+    VultureDroid
+    HyenaBomber
+    SeparatistStation
 }
 
 pub fn ShipKind.mesh_id(k: ShipKind) -> u32 {
@@ -60,42 +144,78 @@ pub fn ShipKind.mesh_id(k: ShipKind) -> u32 {
         .YWing => 10
         .RebelStation => 11
         .MiningAsteroid => 12
+        .Venator => 13
+        .Acclamator => 14
+        .RepublicCorvette => 15
+        .V19Torrent => 16
+        .Arc170 => 17
+        .RepublicStation => 18
+        .Providence => 19
+        .Munificent => 20
+        .Recusant => 21
+        .VultureDroid => 22
+        .HyenaBomber => 23
+        .SeparatistStation => 24
     }
 }
 
 pub fn ShipKind.name(k: ShipKind) -> str {
     match k {
         .StarDestroyer => "Imperial Star Destroyer"
-        .VictoryCruiser => "Victory Cruiser"
-        .TartanCruiser => "Tartan Patrol Cruiser"
-        .TieFighter => "TIE Fighter"
-        .TieBomber => "TIE Bomber"
-        .ImperialStation => "Imperial Space Station"
+        .VictoryCruiser => "Victory II Star Destroyer"
+        .TartanCruiser => "Imperial Raider Corvette"
+        .TieFighter => "TIE/ln Starfighter"
+        .TieBomber => "TIE/sa Bomber"
+        .ImperialStation => "Golan II Defense Platform"
         .MonCalamari => "Mon Calamari MC80"
         .NebulonFrigate => "Nebulon-B Frigate"
-        .CorellianCorvette => "Corellian Corvette"
-        .XWing => "X-Wing Starfighter"
-        .YWing => "Y-Wing Bomber"
-        .RebelStation => "Rebel Space Station"
-        .MiningAsteroid => "Tibanna Mining Facility"
+        .CorellianCorvette => "CR90 Corellian Corvette"
+        .XWing => "T-65B X-Wing Starfighter"
+        .YWing => "BTL-A4 Y-Wing Bomber"
+        .RebelStation => "Rebel Orbital Shipyard"
+        .MiningAsteroid => "XQ-1 Tibanna Platform"
+        .Venator => "Venator Star Destroyer"
+        .Acclamator => "Acclamator Assault Ship"
+        .RepublicCorvette => "CR-20 Republic Corvette"
+        .V19Torrent => "V-19 Torrent Starfighter"
+        .Arc170 => "ARC-170 Heavy Fighter"
+        .RepublicStation => "Republic Orbital Shipyard"
+        .Providence => "Providence Dreadnought"
+        .Munificent => "Munificent Star Frigate"
+        .Recusant => "Recusant Light Destroyer"
+        .VultureDroid => "Vulture Droid Fighter"
+        .HyenaBomber => "Hyena Droid Bomber"
+        .SeparatistStation => "Lucrehulk Battleship"
     }
 }
 
 pub fn ShipKind.short_name(k: ShipKind) -> str {
     match k {
-        .StarDestroyer => "ISD"
-        .VictoryCruiser => "VSD"
-        .TartanCruiser => "TARTAN"
-        .TieFighter => "TIE-F"
-        .TieBomber => "TIE-B"
-        .ImperialStation => "IMP BASE"
+        .StarDestroyer => "ISD-II"
+        .VictoryCruiser => "VSD-II"
+        .TartanCruiser => "RAIDER"
+        .TieFighter => "TIE/LN"
+        .TieBomber => "TIE/SA"
+        .ImperialStation => "GOLAN II"
         .MonCalamari => "MC80"
         .NebulonFrigate => "NEBULON"
         .CorellianCorvette => "CR90"
         .XWing => "X-WING"
         .YWing => "Y-WING"
         .RebelStation => "REB BASE"
-        .MiningAsteroid => "MINE"
+        .MiningAsteroid => "XQ-1"
+        .Venator => "VENATOR"
+        .Acclamator => "ACCLAM"
+        .RepublicCorvette => "CR-20"
+        .V19Torrent => "V-19"
+        .Arc170 => "ARC-170"
+        .RepublicStation => "REP BASE"
+        .Providence => "PROVID"
+        .Munificent => "MUNIF"
+        .Recusant => "RECUSANT"
+        .VultureDroid => "VULTURE"
+        .HyenaBomber => "HYENA"
+        .SeparatistStation => "LUCREHLK"
     }
 }
 
@@ -103,24 +223,40 @@ pub fn ShipKind.faction(k: ShipKind) -> Faction {
     match k {
         .StarDestroyer | .VictoryCruiser | .TartanCruiser | .TieFighter | .TieBomber | .ImperialStation => .Empire
         .MonCalamari | .NebulonFrigate | .CorellianCorvette | .XWing | .YWing | .RebelStation => .Rebels
+        .Venator | .Acclamator | .RepublicCorvette | .V19Torrent | .Arc170 | .RepublicStation => .Republic
+        .Providence | .Munificent | .Recusant | .VultureDroid | .HyenaBomber | .SeparatistStation => .Separatists
         .MiningAsteroid => .Neutral
     }
 }
 
+pub fn station_kind_for(f: Faction) -> ShipKind {
+    match f {
+        .Empire => .ImperialStation
+        .Rebels => .RebelStation
+        .Republic => .RepublicStation
+        .Separatists => .SeparatistStation
+        .Neutral => .MiningAsteroid
+    }
+}
+
 pub fn ShipKind.is_fighter(k: ShipKind) -> bool {
-    k is .TieFighter | .TieBomber | .XWing | .YWing
+    k is .TieFighter | .TieBomber | .XWing | .YWing | .V19Torrent | .Arc170 | .VultureDroid | .HyenaBomber
 }
 
 pub fn ShipKind.is_bomber(k: ShipKind) -> bool {
-    k is .TieBomber | .YWing
+    k is .TieBomber | .YWing | .Arc170 | .HyenaBomber
 }
 
 pub fn ShipKind.is_capital(k: ShipKind) -> bool {
-    k is .StarDestroyer | .VictoryCruiser | .MonCalamari | .NebulonFrigate
+    k is .StarDestroyer | .VictoryCruiser | .MonCalamari | .NebulonFrigate | .Venator | .Acclamator | .Providence | .Munificent
 }
 
 pub fn ShipKind.is_station(k: ShipKind) -> bool {
-    k is .ImperialStation | .RebelStation | .MiningAsteroid
+    k is .ImperialStation | .RebelStation | .RepublicStation | .SeparatistStation | .MiningAsteroid
+}
+
+pub fn ShipKind.is_base_station(k: ShipKind) -> bool {
+    k is .ImperialStation | .RebelStation | .RepublicStation | .SeparatistStation
 }
 
 @derive(Copy, Eq, Show)
@@ -146,8 +282,10 @@ pub fn HardpointKind.label(k: HardpointKind) -> str {
 pub enum WeaponKind {
     EmpireLaser
     RebelLaser
+    RepublicLaser
     EmpireTurbolaser
     RebelTurbolaser
+    RepublicTurbolaser
     IonBolt
     ProtonTorpedo
 }
@@ -177,83 +315,160 @@ pub struct ShipSpec {
 
 pub fn ship_spec(kind: ShipKind) -> ShipSpec {
     match kind {
+        // --- GALACTIC EMPIRE ---
         .StarDestroyer => ShipSpec {
             kind, hull: 2400.0, shield: 1500.0, shield_regen: 18.0, speed: 9.0, turn_rate: 0.32,
-            radius: 20.0, range: 145.0, fire_cooldown: 0.65, damage: 46.0, weapon: .EmpireTurbolaser,
+            radius: 23.0, range: 150.0, fire_cooldown: 0.65, damage: 46.0, weapon: .EmpireTurbolaser,
             cost: 1600, pop: 5, tech_req: 3, squad_count: 1,
             hangar_spawn_kind: .Some(.TieFighter), hangar_cooldown: 16.0, mesh_scale: 1.0
         }
         .VictoryCruiser => ShipSpec {
             kind, hull: 1250.0, shield: 820.0, shield_regen: 12.0, speed: 12.5, turn_rate: 0.50,
-            radius: 13.5, range: 122.0, fire_cooldown: 0.80, damage: 34.0, weapon: .EmpireTurbolaser,
+            radius: 15.0, range: 124.0, fire_cooldown: 0.80, damage: 34.0, weapon: .EmpireTurbolaser,
             cost: 900, pop: 3, tech_req: 2, squad_count: 1,
             hangar_spawn_kind: .Some(.TieBomber), hangar_cooldown: 22.0, mesh_scale: 1.0
         }
         .TartanCruiser => ShipSpec {
             kind, hull: 480.0, shield: 320.0, shield_regen: 9.0, speed: 22.0, turn_rate: 1.35,
-            radius: 7.5, range: 92.0, fire_cooldown: 0.28, damage: 16.0, weapon: .EmpireLaser,
+            radius: 8.0, range: 94.0, fire_cooldown: 0.28, damage: 16.0, weapon: .EmpireLaser,
             cost: 420, pop: 2, tech_req: 1, squad_count: 1,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
         }
         .TieFighter => ShipSpec {
-            kind, hull: 85.0, shield: 0.0, shield_regen: 0.0, speed: 40.0, turn_rate: 3.1,
-            radius: 2.6, range: 64.0, fire_cooldown: 0.36, damage: 11.0, weapon: .EmpireLaser,
+            kind, hull: 85.0, shield: 0.0, shield_regen: 0.0, speed: 42.0, turn_rate: 3.1,
+            radius: 2.2, range: 64.0, fire_cooldown: 0.36, damage: 11.0, weapon: .EmpireLaser,
             cost: 220, pop: 1, tech_req: 1, squad_count: 4,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
         }
         .TieBomber => ShipSpec {
             kind, hull: 135.0, shield: 0.0, shield_regen: 0.0, speed: 30.0, turn_rate: 2.2,
-            radius: 3.0, range: 74.0, fire_cooldown: 1.75, damage: 58.0, weapon: .ProtonTorpedo,
+            radius: 2.5, range: 74.0, fire_cooldown: 1.75, damage: 58.0, weapon: .ProtonTorpedo,
             cost: 320, pop: 1, tech_req: 2, squad_count: 3,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
         }
         .ImperialStation => ShipSpec {
-            kind, hull: 3600.0, shield: 2200.0, shield_regen: 24.0, speed: 0.0, turn_rate: 0.06,
-            radius: 26.0, range: 165.0, fire_cooldown: 0.55, damage: 42.0, weapon: .EmpireTurbolaser,
+            kind, hull: 3600.0, shield: 2200.0, shield_regen: 24.0, speed: 0.0, turn_rate: 0.05,
+            radius: 28.0, range: 170.0, fire_cooldown: 0.55, damage: 42.0, weapon: .EmpireTurbolaser,
             cost: 0, pop: 0, tech_req: 1, squad_count: 1,
             hangar_spawn_kind: .Some(.TieFighter), hangar_cooldown: 18.0, mesh_scale: 1.0
         }
+        // --- REBEL ALLIANCE ---
         .MonCalamari => ShipSpec {
             kind, hull: 2150.0, shield: 1950.0, shield_regen: 24.0, speed: 10.0, turn_rate: 0.36,
-            radius: 19.0, range: 140.0, fire_cooldown: 0.68, damage: 44.0, weapon: .RebelTurbolaser,
+            radius: 22.0, range: 145.0, fire_cooldown: 0.68, damage: 44.0, weapon: .RebelTurbolaser,
             cost: 1600, pop: 5, tech_req: 3, squad_count: 1,
             hangar_spawn_kind: .Some(.XWing), hangar_cooldown: 18.0, mesh_scale: 1.0
         }
         .NebulonFrigate => ShipSpec {
             kind, hull: 1100.0, shield: 950.0, shield_regen: 15.0, speed: 14.0, turn_rate: 0.60,
-            radius: 13.0, range: 120.0, fire_cooldown: 0.72, damage: 30.0, weapon: .RebelTurbolaser,
+            radius: 14.0, range: 122.0, fire_cooldown: 0.72, damage: 30.0, weapon: .RebelTurbolaser,
             cost: 880, pop: 3, tech_req: 2, squad_count: 1,
             hangar_spawn_kind: .Some(.YWing), hangar_cooldown: 23.0, mesh_scale: 1.0
         }
         .CorellianCorvette => ShipSpec {
             kind, hull: 450.0, shield: 380.0, shield_regen: 11.0, speed: 24.0, turn_rate: 1.45,
-            radius: 7.5, range: 94.0, fire_cooldown: 0.26, damage: 15.0, weapon: .RebelLaser,
+            radius: 8.0, range: 94.0, fire_cooldown: 0.26, damage: 15.0, weapon: .RebelLaser,
             cost: 420, pop: 2, tech_req: 1, squad_count: 1,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
         }
         .XWing => ShipSpec {
-            kind, hull: 100.0, shield: 55.0, shield_regen: 4.5, speed: 38.0, turn_rate: 2.9,
-            radius: 2.8, range: 66.0, fire_cooldown: 0.34, damage: 13.0, weapon: .RebelLaser,
+            kind, hull: 100.0, shield: 55.0, shield_regen: 4.5, speed: 39.0, turn_rate: 2.9,
+            radius: 2.4, range: 66.0, fire_cooldown: 0.34, damage: 13.0, weapon: .RebelLaser,
             cost: 280, pop: 1, tech_req: 1, squad_count: 3,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
         }
         .YWing => ShipSpec {
             kind, hull: 145.0, shield: 65.0, shield_regen: 4.0, speed: 29.0, turn_rate: 2.1,
-            radius: 3.1, range: 76.0, fire_cooldown: 1.70, damage: 60.0, weapon: .ProtonTorpedo,
+            radius: 2.6, range: 76.0, fire_cooldown: 1.70, damage: 60.0, weapon: .ProtonTorpedo,
             cost: 340, pop: 1, tech_req: 2, squad_count: 3,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
         }
         .RebelStation => ShipSpec {
-            kind, hull: 3400.0, shield: 2500.0, shield_regen: 28.0, speed: 0.0, turn_rate: 0.06,
-            radius: 25.0, range: 165.0, fire_cooldown: 0.55, damage: 40.0, weapon: .RebelTurbolaser,
+            kind, hull: 3400.0, shield: 2500.0, shield_regen: 28.0, speed: 0.0, turn_rate: 0.05,
+            radius: 27.0, range: 170.0, fire_cooldown: 0.55, damage: 40.0, weapon: .RebelTurbolaser,
             cost: 0, pop: 0, tech_req: 1, squad_count: 1,
             hangar_spawn_kind: .Some(.XWing), hangar_cooldown: 19.0, mesh_scale: 1.0
         }
+        // --- NEUTRAL ---
         .MiningAsteroid => ShipSpec {
             kind, hull: 950.0, shield: 300.0, shield_regen: 6.0, speed: 0.0, turn_rate: 0.04,
             radius: 12.0, range: 0.0, fire_cooldown: 99.0, damage: 0.0, weapon: .IonBolt,
             cost: 0, pop: 0, tech_req: 1, squad_count: 1,
             hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        // --- GALACTIC REPUBLIC (CLONE WARS) ---
+        .Venator => ShipSpec {
+            kind, hull: 2300.0, shield: 1700.0, shield_regen: 20.0, speed: 10.5, turn_rate: 0.36,
+            radius: 22.5, range: 150.0, fire_cooldown: 0.62, damage: 45.0, weapon: .RepublicTurbolaser,
+            cost: 1600, pop: 5, tech_req: 3, squad_count: 1,
+            hangar_spawn_kind: .Some(.V19Torrent), hangar_cooldown: 14.0, mesh_scale: 1.0
+        }
+        .Acclamator => ShipSpec {
+            kind, hull: 1280.0, shield: 900.0, shield_regen: 14.0, speed: 13.5, turn_rate: 0.54,
+            radius: 15.0, range: 126.0, fire_cooldown: 0.74, damage: 34.0, weapon: .RepublicTurbolaser,
+            cost: 900, pop: 3, tech_req: 2, squad_count: 1,
+            hangar_spawn_kind: .Some(.Arc170), hangar_cooldown: 20.0, mesh_scale: 1.0
+        }
+        .RepublicCorvette => ShipSpec {
+            kind, hull: 470.0, shield: 360.0, shield_regen: 10.0, speed: 23.0, turn_rate: 1.40,
+            radius: 8.0, range: 94.0, fire_cooldown: 0.27, damage: 16.0, weapon: .RepublicLaser,
+            cost: 420, pop: 2, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .V19Torrent => ShipSpec {
+            kind, hull: 95.0, shield: 35.0, shield_regen: 3.0, speed: 41.0, turn_rate: 3.0,
+            radius: 2.3, range: 65.0, fire_cooldown: 0.34, damage: 12.0, weapon: .RepublicLaser,
+            cost: 240, pop: 1, tech_req: 1, squad_count: 4,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .Arc170 => ShipSpec {
+            kind, hull: 160.0, shield: 80.0, shield_regen: 5.0, speed: 31.0, turn_rate: 2.2,
+            radius: 2.7, range: 78.0, fire_cooldown: 1.65, damage: 62.0, weapon: .ProtonTorpedo,
+            cost: 350, pop: 1, tech_req: 2, squad_count: 3,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .RepublicStation => ShipSpec {
+            kind, hull: 3500.0, shield: 2400.0, shield_regen: 26.0, speed: 0.0, turn_rate: 0.05,
+            radius: 27.0, range: 170.0, fire_cooldown: 0.55, damage: 42.0, weapon: .RepublicTurbolaser,
+            cost: 0, pop: 0, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .Some(.V19Torrent), hangar_cooldown: 17.0, mesh_scale: 1.0
+        }
+        // --- SEPARATIST ALLIANCE / CIS (CLONE WARS) ---
+        .Providence => ShipSpec {
+            kind, hull: 2350.0, shield: 1650.0, shield_regen: 19.0, speed: 10.0, turn_rate: 0.35,
+            radius: 22.0, range: 148.0, fire_cooldown: 0.64, damage: 46.0, weapon: .RebelTurbolaser,
+            cost: 1600, pop: 5, tech_req: 3, squad_count: 1,
+            hangar_spawn_kind: .Some(.VultureDroid), hangar_cooldown: 14.0, mesh_scale: 1.0
+        }
+        .Munificent => ShipSpec {
+            kind, hull: 1180.0, shield: 920.0, shield_regen: 14.0, speed: 13.0, turn_rate: 0.52,
+            radius: 15.0, range: 132.0, fire_cooldown: 0.72, damage: 36.0, weapon: .RebelTurbolaser,
+            cost: 880, pop: 3, tech_req: 2, squad_count: 1,
+            hangar_spawn_kind: .Some(.HyenaBomber), hangar_cooldown: 21.0, mesh_scale: 1.0
+        }
+        .Recusant => ShipSpec {
+            kind, hull: 560.0, shield: 340.0, shield_regen: 9.0, speed: 21.0, turn_rate: 1.25,
+            radius: 9.5, range: 102.0, fire_cooldown: 0.30, damage: 18.0, weapon: .RebelLaser,
+            cost: 440, pop: 2, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .VultureDroid => ShipSpec {
+            kind, hull: 72.0, shield: 0.0, shield_regen: 0.0, speed: 43.0, turn_rate: 3.3,
+            radius: 2.1, range: 64.0, fire_cooldown: 0.35, damage: 10.0, weapon: .RebelLaser,
+            cost: 210, pop: 1, tech_req: 1, squad_count: 5,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .HyenaBomber => ShipSpec {
+            kind, hull: 130.0, shield: 0.0, shield_regen: 0.0, speed: 30.0, turn_rate: 2.3,
+            radius: 2.5, range: 74.0, fire_cooldown: 1.70, damage: 58.0, weapon: .ProtonTorpedo,
+            cost: 320, pop: 1, tech_req: 2, squad_count: 3,
+            hangar_spawn_kind: .None, hangar_cooldown: 0.0, mesh_scale: 1.0
+        }
+        .SeparatistStation => ShipSpec {
+            kind, hull: 3800.0, shield: 2400.0, shield_regen: 24.0, speed: 0.0, turn_rate: 0.04,
+            radius: 30.0, range: 170.0, fire_cooldown: 0.55, damage: 42.0, weapon: .RebelTurbolaser,
+            cost: 0, pop: 0, tech_req: 1, squad_count: 1,
+            hangar_spawn_kind: .Some(.VultureDroid), hangar_cooldown: 16.0, mesh_scale: 1.0
         }
     }
 }
@@ -263,6 +478,8 @@ pub fn faction_roster(f: Faction) -> [ShipKind; 5] {
     match f {
         .Empire => [.TieFighter, .TartanCruiser, .TieBomber, .VictoryCruiser, .StarDestroyer]
         .Rebels => [.XWing, .CorellianCorvette, .YWing, .NebulonFrigate, .MonCalamari]
+        .Republic => [.V19Torrent, .RepublicCorvette, .Arc170, .Acclamator, .Venator]
+        .Separatists => [.VultureDroid, .Recusant, .HyenaBomber, .Munificent, .Providence]
         .Neutral => [.TieFighter, .TartanCruiser, .TieBomber, .VictoryCruiser, .StarDestroyer]
     }
 }
@@ -290,42 +507,42 @@ pub struct Hardpoint {
 pub fn default_hardpoints(kind: ShipKind) -> Vec<Hardpoint> {
     let hps = Vec.new<Hardpoint>()
     match kind {
-        .StarDestroyer => {
-            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 9.5, -9.5), hp: 420.0, max_hp: 420.0, cooldown: 0.0 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-6.0, 3.2, 4.0), hp: 360.0, max_hp: 360.0, cooldown: 0.2 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(6.0, 3.2, 4.0), hp: 360.0, max_hp: 360.0, cooldown: 0.5 })
-            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 4.0, 12.0), hp: 340.0, max_hp: 340.0, cooldown: 0.9 })
+        .StarDestroyer | .Venator => {
+            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 10.5, -10.5), hp: 420.0, max_hp: 420.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-7.0, 3.2, 5.0), hp: 360.0, max_hp: 360.0, cooldown: 0.2 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(7.0, 3.2, 5.0), hp: 360.0, max_hp: 360.0, cooldown: 0.5 })
+            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 4.0, 14.0), hp: 340.0, max_hp: 340.0, cooldown: 0.9 })
             hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -2.5, 2.0), hp: 380.0, max_hp: 380.0, cooldown: 5.0 })
-            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.5, -18.5), hp: 400.0, max_hp: 400.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.5, -22.0), hp: 400.0, max_hp: 400.0, cooldown: 0.0 })
         }
-        .VictoryCruiser => {
-            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 6.2, -5.5), hp: 280.0, max_hp: 280.0, cooldown: 0.0 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-4.5, 2.0, 3.0), hp: 240.0, max_hp: 240.0, cooldown: 0.3 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(4.5, 2.0, 3.0), hp: 240.0, max_hp: 240.0, cooldown: 0.6 })
+        .VictoryCruiser | .Acclamator => {
+            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 6.8, -6.0), hp: 280.0, max_hp: 280.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-5.0, 2.0, 3.5), hp: 240.0, max_hp: 240.0, cooldown: 0.3 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(5.0, 2.0, 3.5), hp: 240.0, max_hp: 240.0, cooldown: 0.6 })
             hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -1.8, 0.0), hp: 250.0, max_hp: 250.0, cooldown: 7.0 })
-            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.2, -12.0), hp: 260.0, max_hp: 260.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.2, -14.0), hp: 260.0, max_hp: 260.0, cooldown: 0.0 })
         }
-        .MonCalamari => {
-            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 5.2, 0.0), hp: 480.0, max_hp: 480.0, cooldown: 0.0 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-6.5, 1.5, 5.0), hp: 350.0, max_hp: 350.0, cooldown: 0.2 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(6.5, 1.5, 5.0), hp: 350.0, max_hp: 350.0, cooldown: 0.5 })
-            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 2.6, 13.0), hp: 360.0, max_hp: 360.0, cooldown: 0.8 })
+        .MonCalamari | .Providence => {
+            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 6.0, 0.0), hp: 480.0, max_hp: 480.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-6.5, 1.8, 6.0), hp: 350.0, max_hp: 350.0, cooldown: 0.2 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(6.5, 1.8, 6.0), hp: 350.0, max_hp: 350.0, cooldown: 0.5 })
+            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 2.8, 15.0), hp: 360.0, max_hp: 360.0, cooldown: 0.8 })
             hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -2.5, -2.0), hp: 360.0, max_hp: 360.0, cooldown: 6.0 })
-            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.0, -17.5), hp: 380.0, max_hp: 380.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.0, -21.0), hp: 380.0, max_hp: 380.0, cooldown: 0.0 })
         }
-        .NebulonFrigate => {
-            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 3.8, 7.0), hp: 260.0, max_hp: 260.0, cooldown: 0.0 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-3.2, 1.0, 8.5), hp: 240.0, max_hp: 240.0, cooldown: 0.2 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(3.2, 1.0, 8.5), hp: 240.0, max_hp: 240.0, cooldown: 0.5 })
+        .NebulonFrigate | .Munificent => {
+            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 4.2, 7.5), hp: 260.0, max_hp: 260.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-3.5, 1.0, 9.5), hp: 240.0, max_hp: 240.0, cooldown: 0.2 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(3.5, 1.0, 9.5), hp: 240.0, max_hp: 240.0, cooldown: 0.5 })
             hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -2.5, 5.0), hp: 240.0, max_hp: 240.0, cooldown: 8.0 })
-            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.0, -11.5), hp: 240.0, max_hp: 240.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Engines, local_pos: Vec3.new(0.0, 0.0, -13.0), hp: 240.0, max_hp: 240.0, cooldown: 0.0 })
         }
-        .ImperialStation | .RebelStation => {
-            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 10.5, 0.0), hp: 620.0, max_hp: 620.0, cooldown: 0.0 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(14.0, 3.0, 0.0), hp: 460.0, max_hp: 460.0, cooldown: 0.1 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-14.0, 3.0, 0.0), hp: 460.0, max_hp: 460.0, cooldown: 0.3 })
-            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(0.0, 3.0, 14.0), hp: 460.0, max_hp: 460.0, cooldown: 0.5 })
-            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 3.0, -14.0), hp: 460.0, max_hp: 460.0, cooldown: 0.7 })
+        .ImperialStation | .RebelStation | .RepublicStation | .SeparatistStation => {
+            hps.push(Hardpoint { kind: .ShieldGenerator, local_pos: Vec3.new(0.0, 11.5, 0.0), hp: 620.0, max_hp: 620.0, cooldown: 0.0 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(16.0, 3.0, 0.0), hp: 460.0, max_hp: 460.0, cooldown: 0.1 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(-16.0, 3.0, 0.0), hp: 460.0, max_hp: 460.0, cooldown: 0.3 })
+            hps.push(Hardpoint { kind: .Turbolaser, local_pos: Vec3.new(0.0, 3.0, 16.0), hp: 460.0, max_hp: 460.0, cooldown: 0.5 })
+            hps.push(Hardpoint { kind: .IonCannon, local_pos: Vec3.new(0.0, 3.0, -16.0), hp: 460.0, max_hp: 460.0, cooldown: 0.7 })
             hps.push(Hardpoint { kind: .Hangar, local_pos: Vec3.new(0.0, -6.0, 0.0), hp: 500.0, max_hp: 500.0, cooldown: 6.0 })
         }
         _ => {}
@@ -399,14 +616,29 @@ pub enum MapId {
     Yavin
     Coruscant
     Tatooine
+    Hoth
+    Mustafar
 }
 
 pub fn MapId.name(id: MapId) -> str {
     match id {
         .Endor => "ORBIT OF ENDOR"
         .Yavin => "YAVIN SYSTEM"
-        .Coruscant => "CORUSCANT ORBIT"
+        .Coruscant => "BATTLE OF CORUSCANT"
         .Tatooine => "TATOOINE ORBIT"
+        .Hoth => "HOTH SYSTEM"
+        .Mustafar => "MUSTAFAR ORBIT"
+    }
+}
+
+pub fn MapId.biome_id(id: MapId) -> u32 {
+    match id {
+        .Endor => 0
+        .Yavin => 1
+        .Coruscant => 2
+        .Tatooine => 3
+        .Hoth => 4
+        .Mustafar => 5
     }
 }
 
@@ -427,49 +659,69 @@ pub struct BattleMap {
     pub map_half_size: f32
 }
 
+/// Carefully staged Rogue One / Revenge of the Sith orbital horizons:
+/// Planets sit low & deep so their dramatic glowing atmospheric crescent frames the lower edge
+/// while velvet-black starlit space sits directly behind the ships for maximum metallic contrast!
 pub fn battle_map(id: MapId) -> BattleMap {
     match id {
         .Endor => BattleMap {
             id,
-            // Massive cinematic low-orbit planetary horizon curving across the lower-left!
-            planet_pos: Vec3.new(-320.0, -340.0, -560.0), planet_radius: 440.0,
-            planet_r: 0.85, planet_g: 0.92, planet_b: 0.88,
-            moon_pos: Vec3.new(440.0, -110.0, -640.0), moon_radius: 92.0,
-            nebula_r: 0.03, nebula_g: 0.07, nebula_b: 0.09,
-            asteroid_count: 14, map_half_size: 320.0
+            planet_pos: Vec3.new(-160.0, -450.0, -760.0), planet_radius: 420.0,
+            planet_r: 0.88, planet_g: 0.94, planet_b: 0.90,
+            moon_pos: Vec3.new(680.0, 170.0, -1100.0), moon_radius: 52.0,
+            nebula_r: 0.02, nebula_g: 0.04, nebula_b: 0.06,
+            asteroid_count: 10, map_half_size: 320.0
         }
         .Yavin => BattleMap {
             id,
-            planet_pos: Vec3.new(280.0, -360.0, -620.0), planet_radius: 490.0,
+            planet_pos: Vec3.new(340.0, -480.0, -820.0), planet_radius: 450.0,
             planet_r: 1.0, planet_g: 0.92, planet_b: 0.86,
-            moon_pos: Vec3.new(-340.0, -90.0, -520.0), moon_radius: 78.0,
-            nebula_r: 0.09, nebula_g: 0.04, nebula_b: 0.03,
-            asteroid_count: 12, map_half_size: 320.0
+            moon_pos: Vec3.new(-480.0, 190.0, -920.0), moon_radius: 52.0,
+            nebula_r: 0.06, nebula_g: 0.03, nebula_b: 0.02,
+            asteroid_count: 10, map_half_size: 320.0
         }
         .Coruscant => BattleMap {
             id,
-            planet_pos: Vec3.new(-60.0, -420.0, -600.0), planet_radius: 510.0,
-            planet_r: 0.92, planet_g: 0.94, planet_b: 1.0,
-            moon_pos: Vec3.new(450.0, -120.0, -640.0), moon_radius: 68.0,
-            nebula_r: 0.04, nebula_g: 0.06, nebula_b: 0.12,
-            asteroid_count: 8, map_half_size: 340.0
+            planet_pos: Vec3.new(-140.0, -510.0, -760.0), planet_radius: 460.0,
+            planet_r: 0.95, planet_g: 0.95, planet_b: 1.0,
+            moon_pos: Vec3.new(540.0, 240.0, -1040.0), moon_radius: 46.0,
+            nebula_r: 0.03, nebula_g: 0.04, nebula_b: 0.08,
+            asteroid_count: 6, map_half_size: 340.0
         }
         .Tatooine => BattleMap {
             id,
-            planet_pos: Vec3.new(-280.0, -340.0, -560.0), planet_radius: 430.0,
+            planet_pos: Vec3.new(-290.0, -480.0, -760.0), planet_radius: 410.0,
             planet_r: 1.0, planet_g: 0.95, planet_b: 0.88,
-            moon_pos: Vec3.new(380.0, 120.0, -680.0), moon_radius: 60.0,
-            nebula_r: 0.09, nebula_g: 0.06, nebula_b: 0.03,
-            asteroid_count: 16, map_half_size: 320.0
+            moon_pos: Vec3.new(510.0, 200.0, -960.0), moon_radius: 44.0,
+            nebula_r: 0.06, nebula_g: 0.04, nebula_b: 0.02,
+            asteroid_count: 12, map_half_size: 320.0
+        }
+        .Hoth => BattleMap {
+            id,
+            planet_pos: Vec3.new(-260.0, -490.0, -780.0), planet_radius: 420.0,
+            planet_r: 0.88, planet_g: 0.94, planet_b: 1.0,
+            moon_pos: Vec3.new(490.0, 220.0, -980.0), moon_radius: 50.0,
+            nebula_r: 0.02, nebula_g: 0.04, nebula_b: 0.08,
+            asteroid_count: 14, map_half_size: 320.0
+        }
+        .Mustafar => BattleMap {
+            id,
+            planet_pos: Vec3.new(260.0, -480.0, -760.0), planet_radius: 430.0,
+            planet_r: 1.0, planet_g: 0.88, planet_b: 0.80,
+            moon_pos: Vec3.new(-520.0, 210.0, -960.0), moon_radius: 48.0,
+            nebula_r: 0.08, nebula_g: 0.02, nebula_b: 0.015,
+            asteroid_count: 12, map_half_size: 320.0
         }
     }
 }
 
 pub fn map_from_index(i: u32) -> MapId {
-    match i % 4 {
+    match i % 6 {
         0 => .Endor
         1 => .Yavin
         2 => .Coruscant
-        _ => .Tatooine
+        3 => .Tatooine
+        4 => .Hoth
+        _ => .Mustafar
     }
 }
