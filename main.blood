@@ -568,24 +568,45 @@ priv fn pack_battle_scene(
         }
 
         if !s.kind.is_station() && s.hyperspace_timer <= 0.0 {
-            let spd = s.vel.len()
-            if spd > 1.5 {
-                let fwd = forward_xz(s.yaw)
-                let back_off = if s.kind.is_capital() { s.radius * 0.96 } else { s.radius * 0.72 }
-                let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.18 } else { 0.45 }), 1.8, 11.0)
-                let start_p = s.pos.sub(fwd.scale(back_off))
-                let end_p = start_p.sub(fwd.scale(trail_len))
-                let (er, eg, eb): (f32, f32, f32) = match s.kind {
-                    .XWing | .Arc170 => (1.0, 0.28, 0.42)
-                    .YWing | .NebulonFrigate | .CorellianCorvette | .Providence | .Munificent | .Recusant | .VultureDroid | .HyenaBomber | .Malevolence => (1.0, 0.56, 0.18)
-                    _ => (0.28, 0.80, 1.0)
+            let (er, eg, eb): (f32, f32, f32) = match s.kind {
+                .XWing | .Arc170 => (1.0, 0.24, 0.38)
+                .YWing | .NebulonFrigate | .CorellianCorvette | .Providence | .Munificent | .Recusant | .VultureDroid | .HyenaBomber | .Malevolence => (1.0, 0.54, 0.14)
+                _ => (0.24, 0.78, 1.0)
+            }
+            let base_w: f32 = if s.kind.is_capital() { 1.35 } else if s.kind.is_fighter() { 0.36 } else { 0.68 }
+            let ntr = s.trail.len()
+            if ntr >= 2 {
+                // Iconic Homeworld 3 sweeping curved multi-segment 3D engine ribbon trails!
+                let back_off = if s.kind.is_capital() { s.radius * 0.95 } else { s.radius * 0.72 }
+                let head_pt = s.pos.sub(forward_xz(s.yaw).scale(back_off))
+                let denom = ntr.to_f64().to_f32()
+                for ti in 0..ntr {
+                    let p0 = s.trail[ti]
+                    let p1 = if ti + 1 < ntr { s.trail[ti + 1] } else { head_pt }
+                    let frac = (ti + 1).to_f64().to_f32() / denom
+                    beams.push(BeamInstance {
+                        ax: p0.x, ay: p0.y, az: p0.z
+                        width: base_w * (0.22 + 0.78 * frac)
+                        bx: p1.x, by: p1.y, bz: p1.z
+                        r: er, g: eg, b: eb
+                        alpha: (if s.kind.is_fighter() { 0.62 } else { 0.42 }) * frac * frac
+                    })
                 }
-                beams.push(BeamInstance {
-                    ax: end_p.x, ay: end_p.y, az: end_p.z
-                    width: if s.kind.is_capital() { 1.15 } else if s.kind.is_fighter() { 0.16 } else { 0.50 }
-                    bx: start_p.x, by: start_p.y, bz: start_p.z
-                    r: er, g: eg, b: eb, alpha: 0.42
-                })
+            } else {
+                let spd = s.vel.len()
+                if spd > 1.5 {
+                    let fwd = forward_xz(s.yaw)
+                    let back_off = if s.kind.is_capital() { s.radius * 0.96 } else { s.radius * 0.72 }
+                    let trail_len = clamp_f32(spd * (if s.kind.is_fighter() { 0.24 } else { 0.48 }), 2.2, 12.0)
+                    let start_p = s.pos.sub(fwd.scale(back_off))
+                    let end_p = start_p.sub(fwd.scale(trail_len))
+                    beams.push(BeamInstance {
+                        ax: end_p.x, ay: end_p.y, az: end_p.z
+                        width: base_w
+                        bx: start_p.x, by: start_p.y, bz: start_p.z
+                        r: er, g: eg, b: eb, alpha: 0.48
+                    })
+                }
             }
         }
 
@@ -639,12 +660,20 @@ priv fn pack_battle_scene(
         let life_t = clamp_f32(1.0 - pt.age / total_life, 0.0, 1.0)
         let sz = if is_flash {
             pt.size * (0.55 + life_t * 0.65)
+        } else if pt.soft_smoke {
+            pt.size * (0.70 + (1.0 - life_t) * 1.45)
         } else if pt.size < 0.0 {
             pt.size * (0.20 + (1.0 - life_t) * 1.15)
         } else {
             pt.size * (0.65 + (1.0 - life_t) * 0.95)
         }
-        let alpha_val = if is_flash { 2.0 + life_t } else { life_t * life_t }
+        let alpha_val = if is_flash {
+            2.0 + life_t
+        } else if pt.soft_smoke {
+            -(life_t * life_t * 0.55)
+        } else {
+            life_t * life_t
+        }
         particles.push(ParticleInstance {
             px: pt.pos.x, py: pt.pos.y, pz: pt.pos.z
             size: sz

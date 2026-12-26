@@ -759,6 +759,8 @@ pub struct Ship {
     pub ion_pulse_cd: f32 = 0.0
     pub emp_stun_timer: f32 = 0.0
     pub repair_beam_target: Option<Vec3> = .None
+    pub trail: Vec<Vec3>
+    pub trail_timer: f32 = 0.0
 }
 
 @derive(Copy)
@@ -788,6 +790,7 @@ pub struct Particle {
     pub size: f32
     pub age: f32
     pub life: f32
+    pub soft_smoke: bool = false
 }
 
 @derive(Copy, Eq, Show)

@@ -247,6 +247,7 @@ pub fn BattleState.spawn_ship(
         hardpoints: default_hardpoints(kind)
         is_garrison
         radius: sp.radius
+        trail: Vec.with_capacity<Vec3>(10)
     }
     b.ships.push(move ship)
     if hyperspace {
@@ -743,32 +744,61 @@ pub fn BattleState.issue_attack_order(mut b: BattleState, target_id: u32, hp_idx
 }
 
 priv fn spawn_explosion(mut b: BattleState, pos: Vec3, big: bool) {
+    // Stage 1: Expanding shockwave ring + blinding thermal flash core
     b.particles.push(Particle {
         pos, vel: Vec3.zero()
         r: 1.0, g: 0.72, b: 0.32
-        size: if big { -30.0 } else { -9.0 }
-        age: 0.0, life: if big { 0.88 } else { 0.42 }
+        size: if big { -34.0 } else { -10.5 }
+        age: 0.0, life: if big { 0.92 } else { 0.44 }
     })
     b.particles.push(Particle {
         pos, vel: Vec3.zero()
-        r: 1.0, g: 0.94, b: 0.80
-        size: if big { 15.0 } else { 4.8 }
-        age: 0.0, life: if big { 0.36 } else { 0.20 }
+        r: 1.0, g: 0.95, b: 0.84
+        size: if big { 17.0 } else { 5.2 }
+        age: 0.0, life: if big { 0.34 } else { 0.18 }
     })
-    let count: u64 = if big { 42 } else { 16 }
+    // Stage 2: Fiery plasma plumes
+    let count: u64 = if big { 38 } else { 14 }
     for i in 0..count {
-        let dir = Vec3.new(b.rng.range(-1.0, 1.0), b.rng.range(-0.7, 0.7), b.rng.range(-1.0, 1.0)).norm()
-        let speed = if big { b.rng.range(10.0, 52.0) } else { b.rng.range(6.0, 26.0) }
+        let dir = Vec3.new(b.rng.range(-1.0, 1.0), b.rng.range(-0.75, 0.75), b.rng.range(-1.0, 1.0)).norm()
+        let speed = if big { b.rng.range(9.0, 48.0) } else { b.rng.range(5.0, 24.0) }
         let hot = i % 3 == 0
         let r = 1.0
-        let g = if hot { 0.86 } else { b.rng.range(0.28, 0.56) }
-        let bl = if hot { 0.48 } else { 0.08 }
-        let sz = if big { b.rng.range(3.6, 9.5) } else { b.rng.range(1.5, 4.0) }
-        let life = if big { b.rng.range(0.65, 1.50) } else { b.rng.range(0.30, 0.75) }
+        let g = if hot { 0.86 } else { b.rng.range(0.26, 0.54) }
+        let bl = if hot { 0.46 } else { 0.06 }
+        let sz = if big { b.rng.range(3.6, 9.8) } else { b.rng.range(1.4, 3.8) }
+        let life = if big { b.rng.range(0.60, 1.45) } else { b.rng.range(0.28, 0.68) }
         b.particles.push(Particle {
             pos: pos.add(dir.scale(b.rng.range(0.0, if big { 6.5 } else { 1.6 })))
             vel: dir.scale(speed)
             r, g, b: bl, size: sz, age: 0.0, life
+        })
+    }
+    // Stage 3: Lingering volumetric dark smoke & charred debris clouds (Homeworld 3 / Sins II weight!)
+    let smoke_n: u64 = if big { 18 } else { 6 }
+    for _ in 0..smoke_n {
+        let dir = Vec3.new(b.rng.range(-1.0, 1.0), b.rng.range(-0.6, 0.8), b.rng.range(-1.0, 1.0)).norm()
+        let spd = if big { b.rng.range(3.5, 14.0) } else { b.rng.range(2.0, 7.5) }
+        b.particles.push(Particle {
+            pos: pos.add(dir.scale(b.rng.range(0.5, if big { 7.5 } else { 2.0 })))
+            vel: dir.scale(spd)
+            r: 0.16, g: 0.11, b: 0.09
+            size: if big { b.rng.range(8.5, 17.5) } else { b.rng.range(3.2, 6.8) }
+            age: 0.0, life: if big { b.rng.range(1.5, 2.6) } else { b.rng.range(0.75, 1.35) }
+            soft_smoke: true
+        })
+    }
+    // Stage 4: High-velocity flying glowing hull shrapnel sparks!
+    let spark_n: u64 = if big { 26 } else { 10 }
+    for _ in 0..spark_n {
+        let dir = Vec3.new(b.rng.range(-1.0, 1.0), b.rng.range(-0.85, 0.85), b.rng.range(-1.0, 1.0)).norm()
+        let spd = if big { b.rng.range(38.0, 92.0) } else { b.rng.range(24.0, 56.0) }
+        b.particles.push(Particle {
+            pos: pos.add(dir.scale(b.rng.range(0.2, 2.2)))
+            vel: dir.scale(spd)
+            r: 1.0, g: b.rng.range(0.74, 0.96), b: b.rng.range(0.32, 0.68)
+            size: if big { b.rng.range(0.65, 1.45) } else { b.rng.range(0.42, 0.90) }
+            age: 0.0, life: if big { b.rng.range(0.45, 1.05) } else { b.rng.range(0.25, 0.55) }
         })
     }
     if big {
@@ -1191,9 +1221,11 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                     let tpos = b.ships[ti].pos
                     let dist = b.ships[i].pos.dist(tpos)
                     if b.ships[i].kind.is_fighter() {
-                        let orbit_ang = atan2_f32(b.ships[i].pos.x - tpos.x, b.ships[i].pos.z - tpos.z) + 0.9
-                        let orbit_r = b.ships[ti].radius + 26.0
-                        let orbit_y = 8.0 + sin_f32(b.elapsed * 1.6 + b.ships[i].id.to_f64().to_f32()) * 6.0
+                        let fid = b.ships[i].id.to_f64().to_f32()
+                        let orbit_ang = atan2_f32(b.ships[i].pos.x - tpos.x, b.ships[i].pos.z - tpos.z) + 0.92
+                        let orbit_r = b.ships[ti].radius + 24.0 + sin_f32(b.elapsed * 0.9 + fid) * 7.0
+                        // True 3D vertical dive/climb attack runs above AND below capital ships (Homeworld 3 flight feel!)
+                        let orbit_y = sin_f32(b.elapsed * 1.45 + fid * 1.7) * 16.5 + cos_f32(b.elapsed * 0.65 + fid) * 5.0
                         goal_opt = .Some(Vec3.new(tpos.x + sin_f32(orbit_ang) * orbit_r, orbit_y, tpos.z + cos_f32(orbit_ang) * orbit_r))
                         desired_standoff = 2.0
                     } else {
@@ -1211,22 +1243,53 @@ pub fn BattleState.step(mut b: BattleState, dt: f32) {
                     if b.ships[i].stance == .AttackMove { b.ships[i].stance = .Normal }
                     b.ships[i].vel = b.ships[i].vel.scale(0.85)
                     b.ships[i].roll = lerp_f32(b.ships[i].roll, 0.0, step_dt * 4.0)
+                    b.ships[i].pitch = lerp_f32(b.ships[i].pitch, 0.0, step_dt * 3.5)
                 } else if dist > 0.5 {
                     let desired_yaw = atan2_f32(to_goal.x, to_goal.z)
                     let diff = angle_diff(b.ships[i].yaw, desired_yaw)
                     let max_turn = sp.turn_rate * step_dt
                     let turn = clamp_f32(diff, -max_turn, max_turn)
                     b.ships[i].yaw = wrap_angle(b.ships[i].yaw + turn)
-                    let bank_target = if b.ships[i].kind.is_fighter() { clamp_f32(-diff * 0.9, -0.78, 0.78) } else { clamp_f32(-diff * 0.15, -0.14, 0.14) }
-                    b.ships[i].roll = lerp_f32(b.ships[i].roll, bank_target, step_dt * 5.0)
+                    let bank_target = if b.ships[i].kind.is_fighter() { clamp_f32(-diff * 1.15, -0.96, 0.96) } else { clamp_f32(-diff * 0.18, -0.16, 0.16) }
+                    b.ships[i].roll = lerp_f32(b.ships[i].roll, bank_target, step_dt * 5.5)
                     let thrust = if abs_f32(diff) < 1.1 || b.ships[i].kind.is_fighter() { max_speed } else { max_speed * 0.35 }
                     let fwd = forward_xz(b.ships[i].yaw)
-                    let desired_vel = Vec3.new(fwd.x * thrust, clamp_f32((goal.y - b.ships[i].pos.y) * 1.4, -12.0, 12.0), fwd.z * thrust)
-                    b.ships[i].vel = b.ships[i].vel.lerp(desired_vel, clamp_f32(step_dt * 3.5, 0.0, 1.0))
+                    let vy = clamp_f32((goal.y - b.ships[i].pos.y) * 1.8, -18.0, 18.0)
+                    let desired_vel = Vec3.new(fwd.x * thrust, vy, fwd.z * thrust)
+                    b.ships[i].vel = b.ships[i].vel.lerp(desired_vel, clamp_f32(step_dt * 3.8, 0.0, 1.0))
+                    let pitch_goal = if b.ships[i].kind.is_fighter() {
+                        clamp_f32(-b.ships[i].vel.y / std.f32.max(8.0, max_speed) * 0.75, -0.58, 0.58)
+                    } else {
+                        clamp_f32(-b.ships[i].vel.y * 0.02, -0.08, 0.08)
+                    }
+                    b.ships[i].pitch = lerp_f32(b.ships[i].pitch, pitch_goal, step_dt * 4.5)
                 }
             } else {
                 b.ships[i].vel = b.ships[i].vel.scale(clamp_f32(1.0 - step_dt * 2.5, 0.0, 1.0))
                 b.ships[i].roll = lerp_f32(b.ships[i].roll, 0.0, step_dt * 3.0)
+                b.ships[i].pitch = lerp_f32(b.ships[i].pitch, 0.0, step_dt * 3.0)
+            }
+
+            // Record curved 3D engine contrail ribbon history (iconic Homeworld 3 curved fighter trails!)
+            b.ships[i].trail_timer = b.ships[i].trail_timer - step_dt
+            if b.ships[i].trail_timer <= 0.0 {
+                b.ships[i].trail_timer = if b.ships[i].kind.is_fighter() { 0.055 } else { 0.14 }
+                let spd = b.ships[i].vel.len()
+                if spd > 2.2 {
+                    let back_off = if b.ships[i].kind.is_capital() { b.ships[i].radius * 0.95 } else { b.ships[i].radius * 0.72 }
+                    let rear_pt = b.ships[i].pos.sub(forward_xz(b.ships[i].yaw).scale(back_off))
+                    let max_pts: u64 = if b.ships[i].kind.is_fighter() || b.ships[i].kind.is_hero() { 10 } else { 6 }
+                    if b.ships[i].trail.len() >= max_pts {
+                        let shifted = Vec.with_capacity<Vec3>(max_pts)
+                        for ti in 1..b.ships[i].trail.len() { shifted.push(b.ships[i].trail[ti]) }
+                        shifted.push(rear_pt)
+                        b.ships[i].trail = move shifted
+                    } else {
+                        b.ships[i].trail.push(rear_pt)
+                    }
+                } else if !b.ships[i].trail.is_empty() {
+                    b.ships[i].trail.clear()
+                }
             }
 
             let sep = Vec3.zero()
