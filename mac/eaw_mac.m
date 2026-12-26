@@ -685,6 +685,7 @@ uint32_t eaw_mac_init(const uint8_t *title_bytes, size_t title_len, uint32_t w, 
                                                  backing:NSBackingStoreBuffered
                                                    defer:NO];
         g_window.title = title;
+        g_window.releasedWhenClosed = NO;
         g_window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         g_window.backgroundColor = [NSColor colorWithSRGBRed:0.01 green:0.014 blue:0.026 alpha:1.0];
         g_window.acceptsMouseMovedEvents = YES;
@@ -1014,6 +1015,8 @@ void eaw_mac_shutdown(void) {
         free(g_glyph_scratch);
         g_glyph_scratch = NULL;
         if (g_window) {
+            g_window.delegate = nil;
+            [g_window orderOut:nil];
             [g_window close];
             g_window = nil;
         }
