@@ -1,0 +1,166 @@
+/// Tactical Space Battle AI Commander for eaw-blood.
+namespace eaw
+
+@derive(Copy)
+pub struct SkirmishAi {
+    pub faction: Faction
+    pub think_timer: f32 = 1.5
+    pub wave_timer: f32 = 12.0
+    pub aggression: f32 = 1.0
+}
+
+pub fn SkirmishAi.new(faction: Faction) -> SkirmishAi {
+    SkirmishAi { faction, think_timer: 1.5, wave_timer: 11.0, aggression: 1.0 }
+}
+
+priv fn count_faction_classes(b: BattleState, f: Faction) -> (u32, u32, u32) {
+    let fighters: u32 = 0
+    let escorts: u32 = 0
+    let capitals: u32 = 0
+    for s in b.ships {
+        if !s.alive || s.faction != f || s.kind.is_station() { continue }
+        if s.kind.is_fighter() { fighters = fighters + 1 }
+        else if s.kind.is_capital() { capitals = capitals + 1 }
+        else { escorts = escorts + 1 }
+    }
+    (fighters, escorts, capitals)
+}
+
+priv fn nearest_uncaptured_mine(b: BattleState, f: Faction, from: Vec3) -> Option<Vec3> {
+    let best: Option<Vec3> = .None
+    let best_d: f32 = 999999.0
+    for s in b.ships {
+        if s.alive && s.kind == .MiningAsteroid && s.faction != f {
+            let d = s.pos.dist(from)
+            if d < best_d {
+                best_d = d
+                best = .Some(s.pos)
+            }
+        }
+    }
+    best
+}
+
+priv fn threat_near_station(b: BattleState, f: Faction) -> Option<u32> {
+    let spos = b.station_pos(f)
+    let best: Option<u32> = .None
+    let best_d: f32 = 180.0
+    for s in b.ships {
+        if s.alive && s.faction == f.enemy() && !s.kind.is_station() {
+            let d = s.pos.dist(spos)
+            if d < best_d {
+                best_d = d
+                best = .Some(s.id)
+            }
+        }
+    }
+    best
+}
+
+priv fn priority_enemy_target(b: BattleState, f: Faction) -> Option<u32> {
+    let best: Option<u32> = .None
+    let best_score: f32 = -1.0
+    for s in b.ships {
+        if !s.alive || s.faction != f.enemy() { continue }
+        if s.kind == .MiningAsteroid { continue }
+        let score: f32 = if s.kind.is_capital() { 100.0 }
+            else if s.kind.is_station() { 70.0 }
+            else if !s.kind.is_fighter() { 60.0 }
+            else { 30.0 }
+        // Prefer already wounded ships
+        let dmg_bonus = (1.0 - s.hull / std.f32.max(1.0, s.max_hull)) * 45.0
+        let total = score + dmg_bonus
+        if total > best_score {
+            best_score = total
+            best = .Some(s.id)
+        }
+    }
+    best
+}
+
+/// Steps the enemy fleet AI commander.
+pub fn SkirmishAi.step(mut ai: SkirmishAi, mut b: BattleState, dt: f32) {
+    if b.paused || b.winner.is_some() { return }
+    ai.think_timer = ai.think_timer - dt
+    ai.wave_timer = ai.wave_timer - dt
+    if ai.think_timer > 0.0 { return }
+    ai.think_timer = 1.6
+
+    let f = ai.faction
+    let enemy = f.enemy()
+    let roster = faction_roster(f)
+    let (my_f, my_e, my_c) = count_faction_classes(b, f)
+    let (en_f, _en_e, en_c) = count_faction_classes(b, enemy)
+
+    // 1. Tech progression when economy allows
+    let tech = b.tech_of(f)
+    let creds = b.credits_of(f)
+    if tech < 3 && creds >= tech_upgrade_cost(tech) + 250 && (my_e + my_c) >= 2 {
+        let _ = b.upgrade_tech(f)
+    }
+
+    // 2. Call in counter-reinforcements near station
+    let spos = b.station_pos(f)
+    let dir_x: f32 = if f == .Empire { 55.0 } else { -55.0 }
+    let spawn_pt = Vec3.new(spos.x + dir_x, 0.0, b.rng.range(-48.0, 48.0))
+    let want: ShipKind = if tech >= 3 && creds >= 1600 && my_c < 2 {
+        roster[4] // Star Destroyer / Mon Calamari
+    } else if en_c >= 1 && my_f < 6 && creds >= 340 && tech >= 2 {
+        roster[2] // TIE Bomber / Y-Wing to snipe capital hardpoints
+    } else if en_f >= 5 && my_e < 3 && creds >= 420 {
+        roster[1] // Tartan / Corellian Corvette anti-fighter screen
+    } else if creds >= 900 && tech >= 2 && my_c < 3 {
+        roster[3] // Victory Cruiser / Nebulon-B
+    } else if my_f < 4 && creds >= 280 {
+        roster[0] // TIE Fighter / X-Wing
+    } else {
+        roster[1]
+    }
+    if b.credits_of(f) >= ship_spec(want).cost {
+        let _ = b.request_reinforcement(f, want, spawn_pt)
+    }
+
+    // 3. Defend station if threatened, else claim mining asteroids or launch assault wave
+    if threat_near_station(b, f) is .Some(threat_id) {
+        for i in 0..b.ships.len() {
+            if b.ships[i].alive && b.ships[i].faction == f && !b.ships[i].kind.is_station() {
+                b.ships[i].attack_target_id = .Some(threat_id)
+                b.ships[i].move_target = .None
+            }
+        }
+        return
+    }
+
+    // Send idle corvette/fighter to capture neutral or enemy mining asteroids
+    if nearest_uncaptured_mine(b, f, spos) is .Some(mpos) {
+        let sent: u32 = 0
+        for i in 0..b.ships.len() {
+            if sent >= 2 { break }
+            if b.ships[i].alive && b.ships[i].faction == f && !b.ships[i].kind.is_station() && !b.ships[i].kind.is_capital() {
+                if b.ships[i].move_target.is_none() && b.ships[i].attack_target_id.is_none() {
+                    b.ships[i].move_target = .Some(mpos.add(Vec3.new(b.rng.range(-14.0, 14.0), 0.0, b.rng.range(-14.0, 14.0))))
+                    sent = sent + 1
+                }
+            }
+        }
+    }
+
+    // Coordinate offensive push waves
+    if ai.wave_timer <= 0.0 && (my_e + my_c >= 2 || my_f >= 3) {
+        ai.wave_timer = 14.0
+        if priority_enemy_target(b, f) is .Some(tid) {
+            for i in 0..b.ships.len() {
+                if b.ships[i].alive && b.ships[i].faction == f && !b.ships[i].kind.is_station() {
+                    b.ships[i].attack_target_id = .Some(tid)
+                    // Bombers explicitly target enemy Shield Generator (hardpoint 0)!
+                    if b.ships[i].kind.is_bomber() {
+                        b.ships[i].target_hardpoint_idx = .Some(0)
+                    } else {
+                        b.ships[i].target_hardpoint_idx = .None
+                    }
+                    b.ships[i].move_target = .None
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,14 @@
+namespace eaw
+
+test "ai commander reinforces and issues offensive orders" {
+    let b = BattleState.new_skirmish(.Endor, .Empire, 42)
+    let ai = SkirmishAi.new(.Rebels)
+    let initial_ships = b.ships.len()
+    b.credits_rebels = 2200.0
+    for _ in 0..160 {
+        b.step(0.05)
+        ai.step(mut b, 0.05)
+    }
+    assert b.ships.len() > initial_ships
+    assert b.tech_of(.Rebels) >= 2
+}
