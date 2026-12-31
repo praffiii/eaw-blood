@@ -1699,16 +1699,18 @@ static uint64_t g_frame_count = 0;
         if ([ch isEqualToString:@"q"]) { g_inp.quit_requested = 1; return; }
     }
     uint16_t kc = ev.keyCode;
+    // macOS sends no keyUp while Command is held, so the camera ignores its keys until Command is released.
+    BOOL held = down && !(mods & NSEventModifierFlagCommand);
     // WASD + Arrow keys both control effortless smooth camera panning!
-    if (kc == 13 || kc == 126) g_inp.key_w = down ? 1 : 0;
+    if (kc == 13 || kc == 126) g_inp.key_w = held ? 1 : 0;
     else if (kc == 0 || kc == 123) {
-        g_inp.key_a = down ? 1 : 0;
+        g_inp.key_a = held ? 1 : 0;
         if (down && !ev.isARepeat && kc == 0 && (mods & NSEventModifierFlagCommand)) g_inp.key_a_all_pressed = 1;
     }
-    else if (kc == 1 || kc == 125) g_inp.key_s = down ? 1 : 0;
-    else if (kc == 2 || kc == 124) g_inp.key_d = down ? 1 : 0;
-    else if (kc == 12) g_inp.key_q = down ? 1 : 0;
-    else if (kc == 14) g_inp.key_e = down ? 1 : 0;
+    else if (kc == 1 || kc == 125) g_inp.key_s = held ? 1 : 0;
+    else if (kc == 2 || kc == 124) g_inp.key_d = held ? 1 : 0;
+    else if (kc == 12) g_inp.key_q = held ? 1 : 0;
+    else if (kc == 14) g_inp.key_e = held ? 1 : 0;
     else if (down && !ev.isARepeat) {
         if (kc == 49) g_inp.key_space_pressed = 1;
         else if (kc == 8) g_inp.key_c_pressed = 1;
@@ -1741,6 +1743,7 @@ static uint64_t g_frame_count = 0;
     NSEventModifierFlags mods = ev.modifierFlags;
     g_inp.shift_down = (mods & NSEventModifierFlagShift) ? 1 : 0;
     g_inp.ctrl_down = ((mods & NSEventModifierFlagControl) || (mods & NSEventModifierFlagCommand)) ? 1 : 0;
+    if (mods & NSEventModifierFlagCommand) g_inp.key_w = g_inp.key_a = g_inp.key_s = g_inp.key_d = g_inp.key_q = g_inp.key_e = 0;
 }
 @end
 
