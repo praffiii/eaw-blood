@@ -36,7 +36,7 @@ No browser, no Electron, no Steam install required — double-click `eaw-blood.a
 
 ## Build & Play
 
-Requires Apple Silicon macOS with Xcode Command Line Tools and Blood `0.0.23`:
+Requires Apple Silicon macOS with Xcode Command Line Tools and Blood `0.0.28`:
 
 ```sh
 blood test
